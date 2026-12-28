@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中国象棋小 AI（浏览器版）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>中国象棋小 AI</h1>
+  <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
+</header>
+<main>
+  <section class="board-wrap">
+    <div id="board" class="board" aria-label="象棋棋盘"></div>
+  </section>
+  <aside class="panel">
+    <div class="card">
+      <div class="row">
+        <span class="label">模型</span>
+        <span id="model-status">加载中…</span>
+      </div>
+      <div class="row">
+        <span class="label">状态</span>
+        <span id="status">准备中</span>
+      </div>
+      <div class="row">
+        <span class="label">提示</span>
+        <span id="feedback" class="feedback"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">你执哪一方</div>
+      <div class="btns">
+        <button id="side-red" class="active" type="button">执红（先行）</button>
+        <button id="side-black" type="button">执黑（后行）</button>
+      </div>
+      <div class="label">AI 难度（搜索深度）</div>
+      <div class="btns">
+        <button id="depth-2" type="button">简单（深度 2）</button>
+        <button id="depth-3" class="active" type="button">普通（深度 3）</button>
+        <button id="depth-4" type="button">较难（深度 4）</button>
+      </div>
+      <div class="label">AI 评估方式</div>
+      <div class="btns">
+        <button id="engine-neural" class="active" type="button">神经网络</button>
+        <button id="engine-heuristic" type="button">手写评估（对照）</button>
+      </div>
+      <div class="btns">
+        <button id="new-game" type="button" class="primary">新对局</button>
+        <button id="undo" type="button">悔棋</button>
+        <button id="hint" type="button">提示一步</button>
+        <button id="flip" type="button">翻转棋盘</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">输入走法</div>
+      <form id="move-form" class="move-form">
+        <input id="move-input" type="text" maxlength="8" placeholder="例如 h2e2" autocomplete="off">
+        <button type="submit">走棋</button>
+      </form>
+      <p class="help">列 a–i 从左到右（红方视角），行 0–9 从红方底线往上。也可以直接点击棋子，再点击目标位置。</p>
+    </div>
+
+    <div class="card">
+      <div class="label">棋谱</div>
+      <ol id="move-list" class="move-list"></ol>
+    </div>
+  </aside>
+</main>
+<footer>
+  <p>说明：模型是模仿手写评估训练的小网络，棋力有限。未实现长将、长捉判负；同一局面第三次出现按和棋处理。</p>
+</footer>
+<pre id="autotest-result" hidden></pre>
+
+<script src="model-data.js"></script>
+<script src="xiangqi.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
