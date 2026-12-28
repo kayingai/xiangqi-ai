@@ -62,6 +62,36 @@
       return Math.tanh(z);
     }
 
+    /* 展示用：对当前局面做一次前向计算，并返回每一层的中间结果（不影响评估） */
+    inspect(pos) {
+      const x = encode(pos);
+      const H = this.hidden, F = this.features;
+      const pre = new Float64Array(H);
+      for (let j = 0; j < H; j++) pre[j] = this.b1[j];
+      let nonzero = 0;
+      for (let i = 0; i < F; i++) {
+        const xi = x[i];
+        if (xi === 0) continue;
+        nonzero++;
+        const off = i * H;
+        for (let j = 0; j < H; j++) pre[j] += xi * this.W1[off + j];
+      }
+      const act = new Float64Array(H);
+      const contrib = new Float64Array(H);
+      let z = this.b2[0];
+      let activeCount = 0;
+      for (let j = 0; j < H; j++) {
+        act[j] = pre[j] > 0 ? pre[j] : 0;   // ReLU
+        if (act[j] > 0) activeCount++;
+        contrib[j] = act[j] * this.W2[j];
+        z += contrib[j];
+      }
+      const raw = Math.tanh(z);
+      const v = Math.max(-0.999, Math.min(0.999, raw));
+      const score = Math.trunc(Math.atanh(v) * this.scale / 2.0);
+      return { x, pre, act, contrib, z, raw, score, nonzero, activeCount, b2: this.b2[0], W2: this.W2, side: pos.side };
+    }
+
     /* 与 Python NeuralEval 相同：换算成整数分数，从当前走子方角度 */
     score(pos) {
       let v = this.raw(pos);
