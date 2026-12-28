@@ -240,6 +240,46 @@
     }
   }
 
+  /* 展示用：重走根节点的搜索，记录每个候选走法搜索给出的分数。
+   * 根节点窗口从 (-inf, +inf) 开始，之后 beta 始终是 +inf，所以某个走法若没有抬高 alpha，
+   * 它得到的分数是真实分数的上限（可能因剪枝而偏高），标记为 upper；抬高了 alpha 的走法分数是精确的。
+   * 选出的走法和 choose() 相同。 */
+  Searcher.prototype.analyzeRoot = function (pos, depth, historyKeys) {
+    depth = depth === undefined || depth === null ? this.depth : depth;
+    this.nodes = 0;
+    this.path = (historyKeys || []).slice();
+    let moves = pos.legalMoves();
+    if (!moves.length) return { move: null, score: -MATE, candidates: [], depth, nodes: 0 };
+    moves = orderMoves(pos, moves);
+    const scored = [];
+    let alpha = -MATE * 2;
+    const beta = MATE * 2;
+    this.path.push(pos.key());
+    moves.forEach((mv, i) => {
+      const before = alpha;
+      pos.make(mv);
+      const val = -this._negamax(pos, depth - 1, -beta, -alpha, 1);
+      pos.unmake();
+      const raised = val > before;
+      scored.push({ mv, score: val, bound: raised ? "exact" : "upper", order: i, exact: raised ? val : null });
+      if (raised) alpha = val;
+    });
+    const sorted = scored.slice().sort((a, b) => (b.score - a.score) || (a.order - b.order));
+    return { move: sorted[0].mv, score: sorted[0].score, candidates: sorted, depth, nodes: this.nodes, path: this.path };
+  };
+
+  /* 展示用：用完整窗口重新搜索某个根候选走法，得到它的精确分数。 */
+  Searcher.prototype.exactRootScore = function (pos, mv, depth, historyKeys) {
+    depth = depth === undefined || depth === null ? this.depth : depth;
+    this.path = (historyKeys || []).slice();
+    this.path.push(pos.key());
+    pos.make(mv);
+    const val = -this._negamax(pos, depth - 1, -MATE * 2, MATE * 2, 1);
+    pos.unmake();
+    this.path.pop();
+    return val;
+  };
+
   const api = { MATE, N_FEATURES, encode, NeuralEval, heuristicEval, Searcher, moveOrderKey };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.XiangqiEngine = api;

@@ -205,21 +205,32 @@
   }
 
 
-  // ---------- 神经网络推理过程可视化 ----------
+  // ---------- 右侧：模型的思考过程与结果 ----------
   const inferBody = document.getElementById("infer-body");
   const inferMode = document.getElementById("infer-mode");
   const PLANE_INFO = [
     ["K", "红帅", true], ["A", "红仕", true], ["B", "红相", true], ["N", "红马", true], ["R", "红车", true], ["C", "红炮", true], ["P", "红兵", true],
     ["k", "黑将", false], ["a", "黑士", false], ["b", "黑象", false], ["n", "黑马", false], ["r", "黑车", false], ["c", "黑炮", false], ["p", "黑卒", false],
   ];
+  const MATE = E.MATE;
+  let detailsOpen = false;
+  let suggestCache = null;   // {key, decision}
+  let thinkToken = 0;
+  let pendingThink = null;
 
   function fmt(v, d) { return (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)).toFixed(d); }
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function signed(v) { return (v > 0 ? "+" : "") + v; }
+  function isMate(v) { return Math.abs(v) > MATE - 1000; }
+  function scoreText(v) {
+    if (isMate(v)) return v > 0 ? "必胜（将死对方）" : "必败（被将死）";
+    return signed(v);
+  }
+  function engineName(kind) { return kind === "neural" ? "神经网络" : "手写评估"; }
 
   function planeHtml(x, i) {
     const [ch, name, red] = PLANE_INFO[i];
     let cells = "", cnt = 0;
-    // 第 0 行是黑方底线，画在最上面，与红方视角的棋盘一致
     for (let r = 0; r < 10; r++) {
       for (let c = 0; c < 9; c++) {
         const on = x[i * 90 + r * 9 + c] !== 0;
@@ -231,119 +242,317 @@
       '</div><div class="plane-name ' + (red ? "r" : "b") + '">' + name + ' ×' + cnt + '</div></div>';
   }
 
-  function renderInference() {
-    if (!inferBody) return;
-    const usingNeural = state.engine === "neural" && !!neural;
+  // 中文记谱：红方用一至九（从红方右侧数起），黑方用 1 至 9（从黑方右侧数起）
+  const CN_NUM = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+  function fileLabel(side, c) { return side === RED ? CN_NUM[9 - c] : String(c + 1); }
+  function numLabel(side, n) { return side === RED ? CN_NUM[n] : String(n); }
+  function chineseMove(board, mv) {
+    const [fr, fc, tr, tc] = mv;
+    const p = board[fr][fc];
+    if (p === ".") return X.moveToStr(mv);
+    const side = X.colorOf(p);
+    const name = PIECE_NAMES[p];
+    const rows = [];
+    for (let r = 0; r < 10; r++) if (board[r][fc] === p) rows.push(r);
+    rows.sort((a, b) => side === RED ? a - b : b - a);   // 靠前（接近对方）的在前
+    let prefix;
+    if (rows.length >= 2) {
+      const idx = rows.indexOf(fr);
+      let tag;
+      if (rows.length === 2) tag = idx === 0 ? "前" : "后";
+      else if (rows.length === 3) tag = ["前", "中", "后"][idx];
+      else tag = numLabel(side, idx + 1);
+      prefix = tag + name;
+    } else prefix = name + fileLabel(side, fc);
+    if (tr === fr) return prefix + "平" + fileLabel(side, tc);
+    const forward = side === RED ? tr < fr : tr > fr;
+    const action = forward ? "进" : "退";
+    const straight = "RKCP".includes(p.toUpperCase());
+    if (straight) return prefix + action + numLabel(side, Math.abs(tr - fr));
+    return prefix + action + fileLabel(side, tc);
+  }
+  function moveLabel(board, mv) {
+    const cap = board[mv[2]][mv[3]];
+    return chineseMove(board, mv) + (cap !== "." ? "（吃" + PIECE_NAMES[cap] + "）" : "");
+  }
+
+  function verdictOf(score, stm) {
+    const a = Math.abs(score);
+    if (a <= 30) return "双方大致均势";
+    if (a <= 150) return score > 0 ? stm + "略占优势" : stm + "略处下风";
+    if (a <= 400) return score > 0 ? stm + "明显占优" : stm + "明显处于劣势";
+    return score > 0 ? stm + "优势很大" : stm + "劣势很大";
+  }
+
+  function snapshot(pos) { return { board: pos.board.map((r) => r.slice()), side: pos.side }; }
+  function restore(snap) { return new X.Position(snap.board, snap.side); }
+
+  function currentEvalFn(kind) {
+    if (kind === "neural" && neural) return (p) => neural.score(p);
+    return E.heuristicEval;
+  }
+
+  /* 对某个局面做一次与 AI 选棋相同的搜索，并记录每个候选走法的分数 */
+  function analyze(snap, histKeys, depth, kind) {
+    const pos = restore(snap);
+    const searcher = new E.Searcher(currentEvalFn(kind), depth);
+    const t0 = performance.now();
+    const res = searcher.analyzeRoot(pos, depth, histKeys);
+    const [mv, val] = new E.Searcher(currentEvalFn(kind), depth).choose(restore(snap), depth, histKeys);
+    const ms = performance.now() - t0;
+    const cands = res.candidates.map((c) => ({ mv: c.mv, score: c.score, bound: c.bound, exact: c.exact, order: c.order }));
+    // 与第一名同分（按搜索给出的分数）的候选，如果只是上限，就补算精确分数，便于判断是否真的同分
+    if (cands.length > 1) {
+      const top = cands[0].score;
+      for (let i = 1; i < cands.length; i++) {
+        const c = cands[i];
+        if (c.score !== top) break;
+        if (c.bound === "upper") {
+          c.exact = searcher.exactRootScore(restore(snap), c.mv, depth, histKeys);
+          c.bound = "exact";
+          c.score = c.exact;
+        }
+      }
+      cands.sort((a, b) => (b.score - a.score) || (a.order - b.order));
+    }
+    return {
+      board: snap.board, side: snap.side, depth, engine: kind,
+      candidates: cands,
+      chosen: mv, chosenScore: val,
+      analysisMove: res.move, analysisScore: res.score,
+      agree: !!mv && !!res.move && X.sameMove(mv, res.move) && val === res.score,
+      ms, nodes: res.nodes,
+    };
+  }
+
+  function recordAiDecision(snap, histKeys, played, playedScore) {
+    const kind = state.engine === "neural" && neural ? "neural" : "heuristic";
+    const d = analyze(snap, histKeys, state.depth, kind);
+    d.kind = "ai";
+    d.played = played;
+    d.playedScore = playedScore;
+    d.ply = state.records.length + 1;   // 走完之后的手数
+    return d;
+  }
+
+  function networkBlock() {
+    const pos = state.pos;
+    const stm = pos.side === RED ? "红方" : "黑方";
+    const who = state.over ? "" : (pos.side === state.human ? "（你）" : "（AI）");
+    let html = '<section class="think-step" id="step-position"><div class="think-head"><span class="think-no">1</span>现在的局面</div>';
     if (!neural) {
-      inferMode.textContent = "模型尚未加载，暂时无法展示神经网络推理。";
-      inferMode.className = "infer-mode warn";
-      inferBody.innerHTML = "";
-      return;
+      html += '<p class="think-text">神经网络尚未加载，无法给出网络评分。';
+      html += '当前局面轮到<b>' + stm + '</b>' + who + '走，手写评估给出的分数是 <b>' + signed(E.heuristicEval(pos)) + '</b>。</p></section>';
+      return html;
     }
-    if (usingNeural) {
-      inferMode.textContent = "当前 AI 使用神经网络评估。下面是网络对“当前局面”的一次完整前向计算。";
-      inferMode.className = "infer-mode";
+    const t = neural.inspect(pos);
+    const score = t.score;
+    const pct = Math.max(-100, Math.min(100, t.raw * 100));
+    html += '<p class="think-text">现在轮到<b>' + stm + '</b>' + who + '走。神经网络只看这个局面本身，给它打了 <b>' + signed(score) + '</b> 分（从' + stm + '的角度看）：' + verdictOf(score, stm) + '。</p>';
+    html += '<div class="score-box"><div class="score-num ' + (score > 0 ? "pos" : score < 0 ? "neg" : "") + '" id="net-score">' + signed(score) + '</div>';
+    html += '<div class="meter"><span class="meter-mid"></span><span class="meter-mark" style="left:' + (50 + pct / 2).toFixed(2) + '%"></span></div>';
+    html += '<div class="meter-labels"><span>← 不利于' + stm + '</span><span>0</span><span>利于' + stm + ' →</span></div></div>';
+    html += '<div class="flow compact">' +
+      '<div class="flow-box"><b>输入</b><span>局面编码<br>' + t.nonzero + ' 个非零</span></div><div class="flow-arrow">→</div>' +
+      '<div class="flow-box"><b>隐藏层</b><span>64 个单元<br>激活 ' + t.activeCount + ' 个</span></div><div class="flow-arrow">→</div>' +
+      '<div class="flow-box"><b>输出</b><span>分数<br>' + signed(score) + '</span></div></div>';
+    if (state.engine !== "neural" || !neural) {
+      html += '<p class="help">当前 AI 用手写评估选棋。这个局面的手写评估分数是 <b>' + signed(E.heuristicEval(pos)) + '</b>。上面的网络分数只用于观察。</p>';
     } else {
-      inferMode.textContent = "注意：当前 AI 使用手写评估来选棋，下面展示的神经网络推理只用于观察，并没有参与 AI 的选择。";
-      inferMode.className = "infer-mode warn";
+      html += '<p class="help">这一步只是给局面打分。AI 选哪一步，还要看它往后多看几步的结果，见下面第 2、3 步。</p>';
     }
 
-    const t = neural.inspect(state.pos);
+    // 内部细节，默认折叠
     const x = t.x;
-    const stm = state.pos.side === RED ? "红方" : "黑方";
-    const sideVal = x[14 * 90];
-    const matVal = x[x.length - 1];
-
-    let html = "";
-    // 流程
-    html += '<div class="flow">' +
-      '<div class="flow-box"><b>输入层</b><span>1276 个数</span></div><div class="flow-arrow">→</div>' +
-      '<div class="flow-box"><b>隐藏层</b><span>64 个单元，ReLU</span></div><div class="flow-arrow">→</div>' +
-      '<div class="flow-box"><b>输出</b><span>1 个分数</span></div></div>';
-
-    // 1. 输入
-    html += '<div class="infer-step"><div class="step-title">① 输入：把当前局面编码成 1276 个数</div>';
-    html += '<p class="help">14 张“棋子平面”，每种棋子一张 10×9 的格子，棋子所在处为 1，其余为 0（共 1260 个数）。下面每张小图对应一张平面，方向与红方视角的棋盘一致（黑方在上）。</p>';
-    html += '<div class="planes">';
+    html += '<details class="net-details" id="net-details"' + (detailsOpen ? " open" : "") + '><summary>查看网络内部计算</summary>';
+    html += '<div class="infer-step"><div class="step-title">输入：把局面编码成 1276 个数</div>';
+    html += '<p class="help">14 张棋子平面，每种棋子一张 10×9 的格子，棋子所在处为 1（黑方在上，与红方视角的棋盘一致）。</p><div class="planes">';
     for (let i = 0; i < 14; i++) html += planeHtml(x, i);
-    html += '</div>';
-    html += '<div class="scalars">';
-    html += '<div class="srow"><div class="shead"><span>轮到谁走</span><b class="num">' + fmt(sideVal, 0) + '</b></div><div class="snote">' + (sideVal === 1 ? "红方走，记为 1" : "黑方走，记为 0") + '</div></div>';
+    html += '</div><div class="scalars">';
+    html += '<div class="srow"><div class="shead"><span>轮到谁走</span><b class="num">' + fmt(x[14 * 90], 0) + '</b></div><div class="snote">' + (x[14 * 90] === 1 ? "红方走，记为 1" : "黑方走，记为 0") + '</div></div>';
     let counts = "";
-    for (let i = 0; i < 14; i++) {
-      const v = x[14 * 90 + 1 + i];
-      counts += '<span class="cnt ' + (PLANE_INFO[i][2] ? "r" : "b") + '">' + PLANE_INFO[i][1] + " " + fmt(v, 1) + "</span>";
-    }
+    for (let i = 0; i < 14; i++) counts += '<span class="cnt ' + (PLANE_INFO[i][2] ? "r" : "b") + '">' + PLANE_INFO[i][1] + " " + fmt(x[14 * 90 + 1 + i], 1) + "</span>";
     html += '<div class="srow"><div class="shead"><span>各兵种数量 ÷ 5</span><b class="num">14 个</b></div><div class="snote cnts">' + counts + '</div></div>';
-    html += '<div class="srow"><div class="shead"><span>子力差（当前走子方视角）÷ 20</span><b class="num">' + fmt(matVal, 3) + '</b></div><div class="snote">正数表示' + stm + '子力较多，负数表示较少</div></div>';
-    html += '</div>';
-    html += '<p class="help">1276 个输入中有 <b>' + t.nonzero + '</b> 个不为 0，只有这些输入会参与后面的加权求和。</p></div>';
+    html += '<div class="srow"><div class="shead"><span>子力差（当前走子方视角）÷ 20</span><b class="num">' + fmt(x[x.length - 1], 3) + '</b></div></div>';
+    html += '</div></div>';
 
-    // 2. 隐藏层
     let maxAct = 0;
     for (let j = 0; j < t.act.length; j++) maxAct = Math.max(maxAct, t.act[j]);
-    html += '<div class="infer-step"><div class="step-title">② 隐藏层：64 个单元</div>';
-    html += '<p class="help">每个单元先把所有输入乘以各自的权重再相加，加上偏置，得到“加权和”；再用 ReLU：加权和 ≤ 0 的单元输出 0（不激活），大于 0 的保留原值。格子颜色越深表示激活值越大，灰色表示未激活。鼠标悬停可看具体数值。</p>';
-    html += '<div class="hidden-grid">';
+    html += '<div class="infer-step"><div class="step-title">隐藏层：64 个单元</div>';
+    html += '<p class="help">每个单元对输入加权求和后用 ReLU 筛选，结果 ≤ 0 的不激活（灰色）。颜色越深激活越强。本次激活 <b>' + t.activeCount + '</b> 个。</p><div class="hidden-grid">';
     for (let j = 0; j < t.act.length; j++) {
       const a = t.act[j];
       const on = a > 0;
       const alpha = on && maxAct > 0 ? 0.18 + 0.82 * (a / maxAct) : 0;
       const style = on ? ' style="background:rgba(30,100,200,' + alpha.toFixed(3) + ');color:' + (alpha > 0.55 ? "#fff" : "#1a2a44") + '"' : "";
-      const tip = "单元 " + (j + 1) + "：加权和 " + fmt(t.pre[j], 3) + "，ReLU 后 " + fmt(a, 3) + "，输出权重 " + fmt(t.W2[j], 3) + "，对输出的贡献 " + fmt(t.contrib[j], 3);
+      const tip = "单元 " + (j + 1) + "：加权和 " + fmt(t.pre[j], 3) + "，ReLU 后 " + fmt(a, 3) + "，输出权重 " + fmt(t.W2[j], 3) + "，贡献 " + fmt(t.contrib[j], 3);
       html += '<div class="hcell' + (on ? "" : " off") + '"' + style + ' title="' + esc(tip) + '">' + (j + 1) + '</div>';
     }
-    html += '</div>';
-    html += '<p class="help">本次有 <b>' + t.activeCount + '</b> / ' + t.act.length + ' 个单元被激活。</p></div>';
+    html += '</div></div>';
 
-    // 3. 输出
     const order = Array.from(t.contrib.keys()).sort((a, b) => Math.abs(t.contrib[b]) - Math.abs(t.contrib[a])).slice(0, 6);
     let maxC = 0;
     for (const j of order) maxC = Math.max(maxC, Math.abs(t.contrib[j]));
-    let sumPos = 0, sumNeg = 0;
-    for (let j = 0; j < t.contrib.length; j++) { if (t.contrib[j] >= 0) sumPos += t.contrib[j]; else sumNeg += t.contrib[j]; }
-    html += '<div class="infer-step"><div class="step-title">③ 输出：汇总成一个分数</div>';
-    html += '<p class="help">每个激活的单元乘以它的输出权重，全部相加，再加上输出偏置，得到 z；z 经过 tanh 压到 (-1, 1) 之间；最后换算成整数分数。</p>';
-    html += '<div class="scalars">';
-    html += '<div class="srow"><div class="shead"><span>输出偏置</span><b class="num">' + fmt(t.b2, 4) + '</b></div><div class="snote"></div></div>';
-    html += '<div class="srow"><div class="shead"><span>各单元贡献之和</span><b class="num">' + fmt(sumPos + sumNeg, 4) + '</b></div><div class="snote">正向贡献合计 ' + fmt(sumPos, 3) + '，负向贡献合计 ' + fmt(sumNeg, 3) + '</div></div>';
-    html += '<div class="srow"><div class="shead"><span>z</span><b class="num">' + fmt(t.z, 4) + '</b></div><div class="snote"></div></div>';
-    html += '<div class="srow"><div class="shead"><span>tanh(z)</span><b class="num">' + fmt(t.raw, 4) + '</b></div><div class="snote"></div></div>';
-    html += '</div>';
-    html += '<div class="contrib-title">对 z 影响最大的 6 个隐藏单元（贡献 = 激活值 × 输出权重）</div><div class="contribs">';
+    html += '<div class="infer-step"><div class="step-title">输出：汇总成一个分数</div>';
+    html += '<p class="help">激活值乘以输出权重后相加，加输出偏置 ' + fmt(t.b2, 4) + '，得到 z = ' + fmt(t.z, 4) + '；tanh(z) = ' + fmt(t.raw, 4) + '，再换算成整数分数 ' + signed(score) + '。</p>';
+    html += '<div class="contrib-title">对 z 影响最大的 6 个隐藏单元</div><div class="contribs">';
     for (const j of order) {
       const c = t.contrib[j];
       const w = maxC > 0 ? Math.abs(c) / maxC * 50 : 0;
       html += '<div class="crow"><span class="clabel">单元 ' + (j + 1) + '</span><span class="cbar"><span class="cfill ' + (c >= 0 ? "pos" : "neg") +
         '" style="' + (c >= 0 ? "left:50%;" : "right:50%;") + 'width:' + w.toFixed(1) + '%"></span></span><span class="cval">' + fmt(c, 3) + '</span></div>';
     }
-    html += '</div>';
+    html += '</div></div></details></section>';
+    return html;
+  }
 
-    const score = t.score;
-    const pct = Math.max(-100, Math.min(100, t.raw * 100));
-    html += '<div class="score-box"><div class="score-num ' + (score > 0 ? "pos" : score < 0 ? "neg" : "") + '">' + (score > 0 ? "+" : "") + score + '</div>';
-    html += '<div class="meter"><span class="meter-mid"></span><span class="meter-mark" style="left:' + (50 + pct / 2).toFixed(2) + '%"></span></div>';
-    html += '<div class="meter-labels"><span>← 不利于' + stm + '</span><span>0</span><span>利于' + stm + ' →</span></div></div>';
-    html += '</div>';
+  function candidateScoreHtml(c) {
+    if (c.bound === "upper" && !isMate(c.score)) return '<span class="ub" title="搜索剪枝后得到的上限，真实分数不会比它更高">≤ ' + signed(c.score) + '</span>';
+    if (c.bound === "upper" && isMate(c.score)) return '<span class="ub">≤ ' + esc(scoreText(c.score)) + '</span>';
+    return esc(scoreText(c.score));
+  }
 
-    // 解读
-    let verdict;
-    const a = Math.abs(score);
-    if (a <= 30) verdict = "接近 0，网络认为双方大致均势";
-    else if (a <= 150) verdict = "网络认为" + (score > 0 ? stm + "略占优势" : stm + "略处下风");
-    else if (a <= 400) verdict = "网络认为" + (score > 0 ? stm + "明显占优" : stm + "明显处于劣势");
-    else verdict = "网络认为" + (score > 0 ? stm + "优势很大" : stm + "劣势很大");
-    html += '<div class="infer-step interpret"><div class="step-title">解读</div>';
-    html += '<p>现在轮到<b>' + stm + '</b>走。网络给当前局面打出的分数是 <b>' + (score > 0 ? "+" : "") + score + '</b>（从' + stm + '的角度看），' + verdict + '。</p>';
-    html += '<p>分数的流向：局面先变成 1276 个输入；隐藏层的 64 个单元各自对输入做加权求和并用 ReLU 筛选，这次有 ' + t.activeCount +
-      ' 个单元被激活；这些单元的激活值乘以输出权重后相加，得到 z = ' + fmt(t.z, 4) + '，tanh(z) = ' + fmt(t.raw, 4) + '，换算后就是上面的分数。</p>';
-    html += '<p class="help">这个分数只看当前局面本身。AI 实际选棋时，会用搜索往后多看几步，再综合各个后续局面的评分来决定走哪一步，所以搜索给出的评估值和这里的分数可能不同。这个网络是模仿手写评估训练出来的，分数只是它的估计。</p>';
-    html += '</div>';
+  function decisionBlock(d, note) {
+    const stm = d.side === RED ? "红方" : "黑方";
+    const label = d.kind === "ai" ? "AI 刚才的选择" : "如果现在由 AI 走";
+    let html = '<section class="think-step" id="step-candidates"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div>';
+    html += '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + label + '</div>';
+    if (note) html += '<p class="help">' + note + '</p>';
+    const evalDesc = d.engine === "neural" ? "神经网络给后续局面打分" : "手写评估给后续局面打分";
+    html += '<p class="think-text">在' + (d.kind === "ai" ? "它走棋之前的局面" : "当前局面") + '里，轮到<b>' + stm + '</b>（AI）走，共有 <b>' + d.candidates.length +
+      '</b> 种合法走法。AI 把每一种都试走，再往后看共 <b>' + d.depth + '</b> 层，用' + evalDesc + '，得到下面的分数。分数从' + stm + '的角度看，越高越好。</p>';
+    if (d.engine !== "neural") html += '<p class="help warn-text">这次选择使用的是手写评估，不是神经网络。</p>';
 
+    const chosen = d.played || d.chosen;
+    html += '<ol class="cand-list" id="cand-list">';
+    d.candidates.forEach((c, i) => {
+      const isChosen = chosen && X.sameMove(c.mv, chosen);
+      html += '<li class="cand' + (isChosen ? " chosen" : "") + '" data-move="' + X.moveToStr(c.mv) + '" data-score="' + c.score + '" data-bound="' + c.bound + '">' +
+        '<span class="cand-rank">' + (i + 1) + '</span>' +
+        '<span class="cand-move"><b>' + esc(moveLabel(d.board, c.mv)) + '</b><small>' + X.moveToStr(c.mv) + '</small></span>' +
+        '<span class="cand-score">' + candidateScoreHtml(c) + '</span>' +
+        (isChosen ? '<span class="cand-flag">' + (d.kind === "ai" ? "已选" : "建议") + '</span>' : '') +
+        '</li>';
+    });
+    html += '</ol>';
+    if (d.candidates.some((c) => c.bound === "upper")) {
+      html += '<p class="help">带 “≤” 的分数是搜索为了加快速度而提前停止计算时得到的上限：这一步的真实分数不会更高，但可能更低。没有 “≤” 的是精确分数。排序按搜索给出的分数。</p>';
+    }
+    html += '</section>';
+
+    // 3. 结果
+    html += '<section class="think-step result" id="step-result"><div class="think-head"><span class="think-no">3</span>结果</div>';
+    if (!chosen) {
+      html += '<p class="think-text">这个局面没有合法走法。</p></section>';
+      return html;
+    }
+    const best = d.candidates.find((c) => X.sameMove(c.mv, chosen)) || d.candidates[0];
+    const others = d.candidates.filter((c) => !X.sameMove(c.mv, chosen));
+    const next = others[0];
+    html += '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + label + '</div>';
+    html += '<div class="result-move" id="result-move" data-move="' + X.moveToStr(chosen) + '">' + esc(moveLabel(d.board, chosen)) + '<small>' + X.moveToStr(chosen) + '</small></div>';
+    html += '<div class="result-meta">搜索后的分数 <b>' + esc(scoreText(d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : d.chosenScore)) +
+      '</b> · 搜索深度 <b>' + d.depth + '</b> · ' + engineName(d.engine) + '</div>';
+    let why = "";
+    if (!next) {
+      why = "这个局面只有这一种合法走法，所以只能走它。";
+    } else {
+      const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : best.score;
+      const nextName = esc(moveLabel(d.board, next.mv));
+      if (next.score < bs) {
+        if (next.bound === "upper") {
+          why = "它排在第一。第二名「" + nextName + "」的分数至多为 " + scoreText(next.score) + "，低于这一步的 " + scoreText(bs) + "，所以这一步更好。";
+        } else if (isMate(bs) || isMate(next.score)) {
+          why = "它排在第一。第二名是「" + nextName + "」（" + scoreText(next.score) + "），这一步的结果是 " + scoreText(bs) + "。";
+        } else {
+          why = "它排在第一，比第二名「" + nextName + "」高 " + (bs - next.score) + " 分（" + signed(bs) + " 对 " + signed(next.score) + "）。";
+        }
+      } else if (next.score === bs) {
+        const ties = others.filter((c) => c.score === bs).length;
+        why = "它和「" + nextName + "」" + (ties > 1 ? "等 " + ties + " 种走法" : "") + "的分数相同，都是 " + scoreText(bs) + "。同分时，AI 选搜索顺序中排在前面的那一步（搜索会先考虑吃子的走法）。";
+      } else {
+        why = "它的分数是 " + scoreText(bs) + "。";
+      }
+    }
+    html += '<p class="think-text" id="result-why">' + why + '</p>';
+    html += '<p class="help">分数是往后看 ' + d.depth + ' 层之后的结果，不是第 1 步里只看当前局面的分数，两者可能不同。</p>';
+    if (!d.agree) html += '<p class="help warn-text">注意：展示用的分析与实际选棋结果不一致。</p>';
+    html += '</section>';
+    return html;
+  }
+
+  function lastAiRecord() {
+    const last = state.records[state.records.length - 1];
+    if (last && last.side !== state.human && last.decision) return last;
+    return null;
+  }
+
+  function renderInference() {
+    if (!inferBody) return;
+    const det = document.getElementById("net-details");
+    if (det) detailsOpen = det.open;
+    const usingNeural = state.engine === "neural" && !!neural;
+    if (state.engine === "heuristic" || !neural) {
+      inferMode.textContent = neural ? "当前 AI 用手写评估选棋。下面按步骤展示它怎样比较走法并做出选择。" : "模型尚未加载，AI 暂时用手写评估选棋。";
+      inferMode.className = "infer-mode warn";
+    } else {
+      inferMode.textContent = "神经网络负责给局面打分，AI 再用搜索往后看几步，比较各种走法后选出一步。下面按这个顺序展示。";
+      inferMode.className = "infer-mode";
+    }
+
+    let html = networkBlock();
+
+    if (state.thinking) {
+      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">AI 正在思考…</p></section>';
+      inferBody.innerHTML = html;
+      return;
+    }
+
+    const aiRec = lastAiRecord();
+    if (aiRec) {
+      const d = aiRec.decision;
+      const note = "这是 AI 在第 " + d.ply + " 手做出的选择，会一直显示到 AI 下一次走棋。";
+      html += decisionBlock(d, note);
+      inferBody.dataset.mode = "ai";
+      inferBody.dataset.chosen = d.played ? X.moveToStr(d.played) : "";
+    } else if (state.over) {
+      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">对局已结束。</p></section>';
+      inferBody.dataset.mode = "over";
+    } else if (state.pos.side === state.human) {
+      const kind = usingNeural ? "neural" : "heuristic";
+      const key = state.pos.key() + "|" + state.depth + "|" + kind + "|" + state.records.length + "|" + historyKeys().join(",");
+      if (suggestCache && suggestCache.key === key) {
+        html += decisionBlock(suggestCache.decision, "现在轮到你走。下面是假如现在由 AI 来走，它会怎样比较和选择。");
+        inferBody.dataset.mode = "suggest";
+        inferBody.dataset.chosen = suggestCache.decision.chosen ? X.moveToStr(suggestCache.decision.chosen) : "";
+      } else {
+        html += '<section class="think-step" id="step-candidates"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">正在比较各种走法…</p></section>';
+        inferBody.dataset.mode = "pending";
+        scheduleSuggestion(key, kind);
+      }
+    } else {
+      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">等待 AI 走棋…</p></section>';
+    }
     inferBody.innerHTML = html;
-    inferBody.dataset.score = String(score);
     inferBody.dataset.key = state.pos.key();
-    inferBody.dataset.side = String(state.pos.side);
+  }
+
+  function scheduleSuggestion(key, kind) {
+    if (pendingThink === key) return;
+    pendingThink = key;
+    const token = ++thinkToken;
+    const snap = snapshot(state.pos);
+    const hist = historyKeys();
+    const depth = state.depth;
+    setTimeout(() => {
+      if (token !== thinkToken) return;
+      pendingThink = null;
+      if (state.thinking) return;
+      const d = analyze(snap, hist, depth, kind);
+      d.kind = "suggest";
+      suggestCache = { key, decision: d };
+      renderInference();
+    }, 20);
   }
 
   function renderList() {
@@ -436,12 +645,17 @@
       if (gid !== state.gameId) return;
       const searcher = new E.Searcher(evalFn, state.depth);
       const t0 = performance.now();
-      const [mv, val] = searcher.choose(state.pos, state.depth, historyKeys());
+      const histBefore = historyKeys();
+      const snapBefore = snapshot(state.pos);
+      const [mv, val] = searcher.choose(state.pos, state.depth, histBefore);
       const dt = performance.now() - t0;
       state.thinking = false;
       if (mv) {
         const text = describe(state.pos, mv);
+        let decision = null;
+        try { decision = recordAiDecision(snapBefore, histBefore, mv, val); } catch (e) { decision = null; }
         applyMove(mv);
+        state.records[state.records.length - 1].decision = decision;
         setFeedback("AI 走：" + text + "（评估 " + val + "，用时 " + (dt / 1000).toFixed(2) + " 秒）", true);
       }
       checkEnd();
@@ -597,7 +811,7 @@
 
   document.getElementById("side-red").onclick = () => { state.human = RED; syncButtons(); newGame(); };
   document.getElementById("side-black").onclick = () => { state.human = BLACK; syncButtons(); newGame(); };
-  for (const d of [2, 3, 4]) document.getElementById("depth-" + d).onclick = () => { state.depth = d; syncButtons(); setFeedback("搜索深度已设为 " + d + "。", true); };
+  for (const d of [2, 3, 4]) document.getElementById("depth-" + d).onclick = () => { state.depth = d; syncButtons(); setFeedback("搜索深度已设为 " + d + "。", true); renderInference(); };
   document.getElementById("engine-neural").onclick = () => {
     if (!neural) { setFeedback("模型未加载，无法使用神经网络。"); return; }
     state.engine = "neural"; syncButtons(); updateStatus(); setFeedback("AI 改用神经网络评估。", true);

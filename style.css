@@ -209,3 +209,31 @@ footer { text-align: center; color: #6d5a45; font-size: 12px; padding: 0 16px 20
   .board-wrap { overflow: visible; }
   .board-wrap .board { zoom: 0.62; }
 }
+
+/* 思考过程面板 */
+.think-step { border-top: 1px dashed #e2d3bb; padding-top: 10px; margin-top: 10px; }
+.think-step:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.think-head { font-weight: 700; color: var(--accent); font-size: 15px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.think-no { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: #8d4b16; color: #fff; align-items: center; justify-content: center; font-size: 13px; }
+.think-text { font-size: 13px; line-height: 1.65; margin: 4px 0; }
+.flow.compact { margin: 8px 0 4px; }
+.flow.compact .flow-box span { display: block; line-height: 1.35; }
+.net-details { margin-top: 8px; border: 1px solid #e2d3bb; border-radius: 8px; padding: 6px 8px; background: #fffaf1; }
+.net-details summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #5a3410; }
+.decision-tag { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 8px; margin: 2px 0 4px; }
+.decision-tag.suggest { background: #e3f2fd; color: #0d47a1; }
+.decision-tag.past { background: #fff3e0; color: #e65100; }
+.warn-text { color: #8a4b00; }
+.cand-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 280px; overflow: auto; border: 1px solid #eadcc4; border-radius: 8px; }
+.cand { display: grid; grid-template-columns: 26px 1fr auto auto; gap: 6px; align-items: center; padding: 4px 6px; font-size: 13px; border-bottom: 1px solid #f1e6d4; }
+.cand:last-child { border-bottom: 0; }
+.cand.chosen { background: #fff4d6; box-shadow: inset 3px 0 0 #e65100; }
+.cand-rank { color: #8d7b62; font-family: ui-monospace, Menlo, Consolas, monospace; text-align: right; }
+.cand-move b { font-weight: 700; }
+.cand-move small { display: block; color: #8d7b62; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+.cand-score { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; white-space: nowrap; }
+.cand-score .ub { color: #6d5a45; font-weight: 600; }
+.cand-flag { font-size: 11px; background: #e65100; color: #fff; border-radius: 4px; padding: 1px 5px; }
+.result-move { font-size: 26px; font-weight: 800; margin: 4px 0; color: #3e2723; }
+.result-move small { margin-left: 8px; font-size: 13px; color: #8d7b62; font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 500; }
+.result-meta { font-size: 13px; color: #4e3b2a; margin-bottom: 4px; }
