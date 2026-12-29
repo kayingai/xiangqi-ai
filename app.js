@@ -727,6 +727,7 @@
     inferBody.dataset.decisionScore = ctx.decision ? String(ctx.decision.kind === "ai" && ctx.decision.playedScore !== undefined ? ctx.decision.playedScore : ctx.decision.chosenScore) : "";
     inferBody.dataset.analyzedSide = String(ctx.side);
     applyTeachView(false);
+    renderProcess(ctx);
     if (ctx.scheduleKey) scheduleSuggestion(ctx.scheduleKey, kind0(ctx));
   }
   function kind0(ctx) { return ctx.kind; }
@@ -1086,6 +1087,335 @@
   document.getElementById("hint").onclick = hint;
   document.getElementById("flip").onclick = () => { state.flipped = !state.flipped; render(); };
 
+
+  // ---------- 左右分屏 ----------
+  const splitEl = document.getElementById("split");
+  const splitterEl = document.getElementById("splitter");
+  const paneGame = document.getElementById("pane-game");
+  const SPLIT_KEY = "xiangqi-split";
+  const SPLIT_DEFAULT = 60;
+  let splitPct = SPLIT_DEFAULT;
+
+  function splitBounds() {
+    const total = splitEl.clientWidth - 24 - 14;
+    const minL = Math.min(300, total * 0.45), minR = Math.min(260, total * 0.4);
+    return { total, lo: (minL / total) * 100, hi: 100 - (minR / total) * 100 };
+  }
+  function applySplit(pct, save) {
+    const b = splitBounds();
+    if (b.total > 0) pct = Math.max(b.lo, Math.min(b.hi, pct));
+    splitPct = pct;
+    splitEl.style.setProperty("--split", pct.toFixed(2) + "%");
+    if (splitterEl) splitterEl.setAttribute("aria-valuenow", String(Math.round(pct)));
+    if (save) { try { localStorage.setItem(SPLIT_KEY, pct.toFixed(2)); } catch (e) {} }
+    fitBoard();
+  }
+  function fitBoard() {
+    const wrap = document.querySelector(".board-wrap");
+    if (!wrap || !paneGame) return;
+    const scaler = document.getElementById("board-scaler");
+    // 可用宽度：左侧区域内，棋盘所在位置的宽度
+    let avail;
+    const left = document.querySelector(".panel-left");
+    const sideBySide = left && wrap.getBoundingClientRect().left >= left.getBoundingClientRect().right - 1;
+    if (sideBySide) {
+      const pr = paneGame.getBoundingClientRect();
+      avail = pr.right - wrap.getBoundingClientRect().left - 12;
+    } else {
+      avail = paneGame.clientWidth - 8;
+    }
+    const scale = Math.max(0.4, Math.min(1, (avail - 8) / W));
+    scaler.style.setProperty("--board-scale", scale.toFixed(4));
+    scaler.dataset.scale = scale.toFixed(3);
+  }
+  function setupSplit() {
+    if (!splitEl || !splitterEl) return;
+    try {
+      const v = parseFloat(localStorage.getItem(SPLIT_KEY));
+      if (isFinite(v) && v > 5 && v < 95) splitPct = v;
+    } catch (e) {}
+    applySplit(splitPct, false);
+    let dragging = false;
+    const pctFromX = (x) => {
+      const r = splitEl.getBoundingClientRect();
+      const left0 = r.left + 12;
+      const total = splitEl.clientWidth - 24 - 14;
+      return ((x - left0) / total) * 100;
+    };
+    splitterEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      dragging = true;
+      splitterEl.setPointerCapture(e.pointerId);
+      splitterEl.classList.add("dragging");
+      document.body.classList.add("splitting");
+      e.preventDefault();
+    });
+    splitterEl.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      applySplit(pctFromX(e.clientX), false);
+    });
+    const end = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      splitterEl.classList.remove("dragging");
+      document.body.classList.remove("splitting");
+      applySplit(splitPct, true);
+    };
+    splitterEl.addEventListener("pointerup", end);
+    splitterEl.addEventListener("pointercancel", end);
+    splitterEl.addEventListener("dblclick", () => applySplit(SPLIT_DEFAULT, true));
+    splitterEl.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { applySplit(splitPct - 2, true); e.preventDefault(); }
+      if (e.key === "ArrowRight") { applySplit(splitPct + 2, true); e.preventDefault(); }
+      if (e.key === "Home") { applySplit(SPLIT_DEFAULT, true); e.preventDefault(); }
+    });
+    window.addEventListener("resize", () => { applySplit(splitPct, false); });
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => fitBoard()).observe(paneGame);
+    }
+  }
+
+  // ---------- 右侧：过程展示 / 传统界面 切换 ----------
+  const viewState = { mode: "process" };
+  function applyViewMode() {
+    const pv = document.getElementById("process-view"), tv = document.getElementById("trad-view");
+    const bp = document.getElementById("view-process"), bt = document.getElementById("view-trad");
+    const proc = viewState.mode === "process";
+    if (pv) pv.hidden = !proc;
+    if (tv) tv.hidden = proc;
+    if (bp) { bp.classList.toggle("active", proc); bp.setAttribute("aria-selected", proc ? "true" : "false"); }
+    if (bt) { bt.classList.toggle("active", !proc); bt.setAttribute("aria-selected", proc ? "false" : "true"); }
+    const panel = document.getElementById("infer-panel");
+    if (panel) panel.dataset.view = viewState.mode;
+  }
+  function setupViewSwitch() {
+    try {
+      const v = localStorage.getItem("xiangqi-right-view");
+      if (v === "trad" || v === "process") viewState.mode = v;
+    } catch (e) {}
+    const set = (m) => { viewState.mode = m; try { localStorage.setItem("xiangqi-right-view", m); } catch (e) {} applyViewMode(); };
+    const bp = document.getElementById("view-process"), bt = document.getElementById("view-trad");
+    if (bp) bp.onclick = () => set("process");
+    if (bt) bt.onclick = () => set("trad");
+    const rb = document.getElementById("proc-replay");
+    if (rb) rb.onclick = () => startProcessAnim(true);
+    applyViewMode();
+  }
+
+  // ---------- 过程展示（Bot 式进度） ----------
+  const PROC_NAMES = ["观察棋盘", "把局面变成数字", "隐藏层计算", "得到局面分数", "比较候选走法", "选出行动"];
+  const procAnim = { key: null, shown: 6, timer: null, running: false, lastCtx: null };
+
+  function decisionWhy(d) {
+    const chosen = d.played || d.chosen;
+    if (!chosen) return "";
+    const best = d.candidates.find((c) => X.sameMove(c.mv, chosen)) || d.candidates[0];
+    const others = d.candidates.filter((c) => !X.sameMove(c.mv, chosen));
+    const next = others[0];
+    const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : best.score;
+    if (!next) return "这个局面只有这一种合法走法。";
+    const nextName = moveLabel(d.board, next.mv);
+    if (next.score < bs) {
+      if (next.bound === "upper") return "第二名「" + nextName + "」至多 " + scoreText(next.score) + " 分，低于这一步的 " + scoreText(bs) + " 分。";
+      if (isMate(bs) || isMate(next.score)) return "这一步的结果是 " + scoreText(bs) + "，第二名「" + nextName + "」是 " + scoreText(next.score) + "。";
+      return "比第二名「" + nextName + "」高 " + (bs - next.score) + " 分（" + signed(bs) + " 对 " + signed(next.score) + "）。";
+    }
+    if (next.score === bs) return "和第二名「" + nextName + "」同分（" + scoreText(bs) + "），按搜索顺序取靠前的一步。";
+    return "";
+  }
+
+  function buildProcessSteps(ctx) {
+    const stm = ctx.side === RED ? "红方" : "黑方";
+    const cnt = countPieces(ctx.board);
+    const d = ctx.decision;
+    const steps = [];
+    steps.push({
+      text: "看到" + ctx.posLabel + "，轮到" + stm + "（" + (ctx.moverIsAI ? "AI" : "你") + "）走。",
+      chips: ['<span class="pchip c-red">红方 <b>' + cnt.red + '</b> 子</span>', '<span class="pchip">黑方 <b>' + cnt.black + '</b> 子</span>', '<span class="pchip">搜索深度 <b>' + ctx.depth + '</b></span>'],
+    });
+    let t = null;
+    if (neural) { try { t = neural.inspect(new X.Position(ctx.board, ctx.side)); } catch (e) { t = null; } }
+    if (t) {
+      steps.push({
+        text: "把棋盘翻译成网络能读的 " + t.x.length + " 个数字：每种棋子一张位置表，再加上轮到谁走等信息。",
+        chips: ['<span class="pchip">输入 <b>' + t.x.length + '</b> 个数字</span>', '<span class="pchip">非零 <b>' + t.nonzero + '</b> 个</span>'],
+      });
+      let maxA = 0, bestJ = 0;
+      for (let j = 0; j < t.act.length; j++) if (t.act[j] > maxA) { maxA = t.act[j]; bestJ = j; }
+      let mini = '<div class="pmini" title="每个小方块是一个隐藏单元，蓝色表示被激活">';
+      for (let j = 0; j < t.act.length; j++) {
+        const a = t.act[j];
+        mini += '<i class="' + (a > 0 ? (maxA > 0 && a / maxA > 0.5 ? "on" : "mid") : "") + '"></i>';
+      }
+      mini += '</div>';
+      steps.push({
+        text: "64 个隐藏单元各自对输入加权求和，再用 ReLU 去掉负数，得到激活值。",
+        chips: ['<span class="pchip">激活 <b>' + t.activeCount + '</b> / 64</span>', '<span class="pchip">最强：单元 <b>' + (bestJ + 1) + '</b>（' + fmt(maxA, 2) + '）</span>'],
+        extra: mini,
+      });
+      steps.push({
+        text: "把激活值按输出权重汇总，得到这个局面的分数 " + signed(t.score) + "：从" + stm + "看，" + verdictOf(t.score, stm) + "。",
+        chips: ['<span class="pchip">局面分数 <b>' + signed(t.score) + '</b></span>'],
+        note: "神经网络到这里就结束了：它只给局面打分，不会直接说出走哪一步。" + (ctx.kind !== "neural" ? "当前 AI 用手写评估打分，网络分数仅供观察。" : ""),
+      });
+    } else {
+      steps.push({ text: "神经网络尚未加载，无法把局面变成数字。", chips: [] });
+      steps.push({ text: "神经网络尚未加载。", chips: [] });
+      const h = E.heuristicEval(new X.Position(ctx.board, ctx.side));
+      steps.push({ text: "改用手写评估给局面打分：" + signed(h) + "。", chips: ['<span class="pchip">局面分数 <b>' + signed(h) + '</b></span>'] });
+    }
+    if (!d) {
+      const pend = ctx.pendingText || "正在比较各种走法…";
+      steps.push({ text: pend, chips: [], pending: true });
+      steps.push({ text: ctx.mode === "over" ? "对局已结束，不再选棋。" : "等待比较结果。", chips: [], pending: true, stop: ctx.mode === "over" });
+      return steps;
+    }
+    const chosen = d.played || d.chosen;
+    const top = d.candidates.slice(0, 3).map((c, i) => {
+      const pick = chosen && X.sameMove(c.mv, chosen);
+      return '<span class="pchip' + (pick ? " pick" : "") + '">' + (i + 1) + '. ' + esc(moveLabel(d.board, c.mv)) + ' <b>' + esc(candScoreText(c)) + '</b></span>';
+    });
+    steps.push({
+      text: "搜索把 " + d.candidates.length + " 种合法走法逐一试走，往后推演 " + d.depth + " 层，末端局面交给" + engineName(d.engine) + "打分，再比较各走法的分数。",
+      chips: top,
+      note: d.candidates.some((c) => c.bound === "upper") ? "带 “≤” 的是提前停止计算得到的上限。" : "",
+    });
+    if (chosen) {
+      const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : d.chosenScore;
+      steps.push({
+        text: (d.kind === "ai" ? "AI 最终走出 " : "最终选出 ") + moveLabel(d.board, chosen) + "，搜索分数 " + scoreText(bs) + "。",
+        chips: ['<span class="pchip pick">' + esc(chineseMove(d.board, chosen)) + ' <small>' + X.moveToStr(chosen) + '</small></span>', '<span class="pchip">搜索分数 <b>' + esc(scoreText(bs)) + '</b></span>'],
+        note: decisionWhy(d),
+      });
+    } else {
+      steps.push({ text: "这个局面没有合法走法。", chips: [] });
+    }
+    return steps;
+  }
+
+  function processKey(ctx) {
+    const d = ctx.decision;
+    const mv = d && (d.played || d.chosen) ? X.moveToStr(d.played || d.chosen) : "";
+    return [ctx.mode, ctx.posLabel, state.records.length, ctx.depth, ctx.kind, mv, d ? d.chosenScore : "", state.gameId].join("|");
+  }
+
+  function renderProcess(ctx) {
+    const feed = document.getElementById("proc-feed");
+    if (!feed) return;
+    procAnim.lastCtx = ctx;
+    const key = processKey(ctx);
+    const ready = !!ctx.decision;
+    if (key !== procAnim.key) {
+      const wasPending = procAnim.key !== null;
+      procAnim.key = key;
+      if (ready) startProcessAnim(false, ctx.mode === "pending");
+      else { stopProcessAnim(); procAnim.shown = 6; procAnim.running = false; }
+      void wasPending;
+    }
+    paintProcess(ctx);
+  }
+
+  function stopProcessAnim() {
+    if (procAnim.timer) { clearInterval(procAnim.timer); procAnim.timer = null; }
+  }
+
+  function startProcessAnim(force, skip) {
+    const ctx = procAnim.lastCtx;
+    stopProcessAnim();
+    if (!ctx || !ctx.decision) { procAnim.shown = 6; procAnim.running = false; if (ctx) paintProcess(ctx); return; }
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || (skip && !force)) { procAnim.shown = 6; procAnim.running = false; paintProcess(ctx); return; }
+    procAnim.shown = 1;
+    procAnim.running = true;
+    paintProcess(ctx);
+    procAnim.timer = setInterval(() => {
+      procAnim.shown++;
+      if (procAnim.shown >= 7) { procAnim.shown = 7; procAnim.running = false; stopProcessAnim(); }
+      if (procAnim.lastCtx) paintProcess(procAnim.lastCtx);
+    }, 750);
+  }
+
+  function paintProcess(ctx) {
+    const feed = document.getElementById("proc-feed");
+    const statusEl2 = document.getElementById("proc-status");
+    const modeEl = document.getElementById("proc-mode");
+    const resEl = document.getElementById("proc-result");
+    if (!feed) return;
+    const steps = buildProcessSteps(ctx);
+    const ready = !!ctx.decision;
+    const animating = procAnim.running && ready;
+    // shown: 动画中已出现的步数（1..6），第 shown 步为进行中；7 表示全部完成
+    const shown = animating ? procAnim.shown : 6;
+    let html = "";
+    let doneCount = 0;
+    for (let i = 0; i < 6; i++) {
+      const n = i + 1;
+      if (animating && n > shown) break;
+      const s = steps[i];
+      let st;
+      if (animating) st = n < shown ? "done" : "running";
+      else if (!ready && (i === 4 || i === 5)) st = (i === 4 && ctx.mode !== "over") ? "running" : "waiting";
+      else st = "done";
+      if (st === "done") doneCount++;
+      const badge = st === "done" ? "已完成" : st === "running" ? "进行中" : "等待";
+      html += '<li class="pstep ' + st + '" data-step="' + n + '" data-state="' + st + '">';
+      html += '<div class="pmark">' + (st === "done" ? "✓" : n) + '</div><div class="pbody">';
+      html += '<div class="ptitle"><span>' + n + '. ' + PROC_NAMES[i] + '</span><span class="pbadge">' + badge + '</span></div>';
+      if (st === "running" && animating) {
+        html += '<div class="ptext">' + esc(PROC_NAMES[i]) + '…</div>';
+      } else if (st === "waiting") {
+        html += '<div class="ptext">' + esc(s.text) + '</div>';
+      } else {
+        html += '<div class="ptext">' + esc(s.text) + '</div>';
+        if (s.chips && s.chips.length) html += '<div class="pdetail">' + s.chips.join("") + '</div>';
+        if (s.extra) html += s.extra;
+        if (s.note) html += '<div class="pnote">' + esc(s.note) + '</div>';
+      }
+      html += '</div></li>';
+    }
+    feed.innerHTML = html;
+    feed.dataset.key = procAnim.key || "";
+    const finished = ready && !animating;
+    feed.dataset.finished = finished ? "1" : "0";
+    const d = ctx.decision;
+    const chosen = d && (d.played || d.chosen);
+    feed.dataset.chosen = chosen ? X.moveToStr(chosen) : "";
+    if (statusEl2) {
+      let label, running;
+      if (animating) { label = "思考中 · 第 " + Math.min(shown, 6) + " / 6 步：" + PROC_NAMES[Math.min(shown, 6) - 1]; running = true; }
+      else if (!ready) { label = ctx.mode === "over" ? "对局已结束" : (ctx.pendingText || "思考中…"); running = ctx.mode !== "over"; }
+      else { label = "已完成 · 6 / 6 步"; running = false; }
+      const pct = animating ? Math.round((shown - 1) / 6 * 100) : (ready ? 100 : Math.round(doneCount / 6 * 100));
+      statusEl2.className = "proc-status" + (running ? " running" : "");
+      statusEl2.innerHTML = '<span class="pdot"></span><span>' + esc(label) + '</span><span class="pbar"><i style="width:' + pct + '%"></i></span>';
+    }
+    if (modeEl) {
+      const usingNeural = state.engine === "neural" && !!neural;
+      modeEl.textContent = ctx.banner.replace("下面演示", "下面展示").replace("下面先展示", "下面先展示") + (usingNeural ? "" : (neural ? "（当前 AI 用手写评估选棋）" : "（模型尚未加载）"));
+      modeEl.className = "infer-mode" + (usingNeural ? "" : " warn");
+    }
+    if (resEl) {
+      if (finished && chosen) {
+        const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : d.chosenScore;
+        resEl.hidden = false;
+        resEl.className = "proc-result";
+        resEl.innerHTML = '<div class="rk">' + esc(ctx.decisionLabel) + ' · 结果</div>' +
+          '<div class="rm" data-move="' + X.moveToStr(chosen) + '">' + esc(chineseMove(d.board, chosen)) + '<small>' + X.moveToStr(chosen) + '</small></div>' +
+          '<p>搜索分数 <b data-score="' + bs + '">' + esc(scoreText(bs)) + '</b> · 深度 ' + d.depth + ' · ' + engineName(d.engine) + '打分。' + esc(decisionWhy(d)) + '</p>' +
+          '<p class="pnote">分工：神经网络负责给局面打分；搜索负责试走、比较各走法，并选出最终行动。</p>';
+      } else if (!ready) {
+        resEl.hidden = false;
+        resEl.className = "proc-result pending";
+        resEl.innerHTML = '<div class="rk">结果</div><p>' + esc(ctx.pendingText || "正在思考…") + '</p>';
+      } else {
+        resEl.hidden = true;
+        resEl.innerHTML = "";
+      }
+    }
+  }
+
+  setupSplit();
+  setupViewSwitch();
   loadModel();
   syncButtons();
   newGame();

@@ -11,7 +11,8 @@
   <h1>中国象棋小 AI</h1>
   <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
 </header>
-<main>
+<main class="split" id="split">
+  <div class="pane pane-game" id="pane-game">
   <aside class="panel panel-left">
     <div class="card">
       <div class="row">
@@ -68,10 +69,29 @@
     </div>
   </aside>
   <section class="board-wrap">
-    <div id="board" class="board" aria-label="象棋棋盘"></div>
+    <div class="board-scaler" id="board-scaler"><div id="board" class="board" aria-label="象棋棋盘"></div></div>
   </section>
-  <aside class="panel panel-right" id="infer-panel">
-    <div class="card">
+  </div>
+  <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右区域宽度，双击恢复默认" tabindex="0" title="拖动调整宽度，双击恢复默认"><span class="splitter-grip"></span></div>
+  <aside class="pane pane-think panel-right" id="infer-panel">
+    <div class="view-switch" role="tablist" aria-label="右侧展示方式">
+      <button type="button" id="view-process" class="active" role="tab" aria-selected="true">过程展示</button>
+      <button type="button" id="view-trad" role="tab" aria-selected="false">传统界面</button>
+    </div>
+    <div class="card process-card" id="process-view">
+      <div class="proc-head">
+        <div>
+          <h2 class="infer-title">AI 的思考与行动</h2>
+          <p class="teach-sub">像助手汇报工作进度一样，按顺序展示 AI 从观察局面到选出一步棋的过程。</p>
+        </div>
+        <button type="button" id="proc-replay" class="proc-replay">↻ 重播</button>
+      </div>
+      <div id="proc-status" class="proc-status"></div>
+      <p id="proc-mode" class="infer-mode"></p>
+      <ol id="proc-feed" class="proc-feed"></ol>
+      <div id="proc-result" class="proc-result"></div>
+    </div>
+    <div class="card trad-card" id="trad-view" hidden>
       <h2 class="infer-title">AI 是怎样选出一步棋的</h2>
       <p class="teach-sub">从观察者的角度看：局面怎样进入神经网络，网络怎样给局面打分，搜索又怎样比较走法、选出行动。</p>
       <p id="infer-mode" class="infer-mode"></p>
