@@ -72,8 +72,19 @@
   </section>
   <aside class="panel panel-right" id="infer-panel">
     <div class="card">
-      <h2 class="infer-title">模型的思考过程与结果</h2>
+      <h2 class="infer-title">AI 是怎样选出一步棋的</h2>
+      <p class="teach-sub">从观察者的角度看：局面怎样进入神经网络，网络怎样给局面打分，搜索又怎样比较走法、选出行动。</p>
       <p id="infer-mode" class="infer-mode"></p>
+      <div class="teach-controls" id="teach-controls">
+        <div class="teach-btns">
+          <button type="button" id="teach-prev">上一步</button>
+          <button type="button" id="teach-next">下一步</button>
+          <button type="button" id="teach-play">逐步播放</button>
+          <button type="button" id="teach-view">只看这一步</button>
+        </div>
+        <div class="teach-dots" id="teach-dots"></div>
+        <div class="teach-pos" id="teach-pos">全部 6 步</div>
+      </div>
       <div id="infer-body"><p class="help">等待模型加载…</p></div>
     </div>
   </aside>

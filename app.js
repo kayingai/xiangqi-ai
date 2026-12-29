@@ -205,7 +205,7 @@
   }
 
 
-  // ---------- 右侧：模型的思考过程与结果 ----------
+  // ---------- 右侧：教学式分步演示 ----------
   const inferBody = document.getElementById("infer-body");
   const inferMode = document.getElementById("infer-mode");
   const PLANE_INFO = [
@@ -213,10 +213,12 @@
     ["k", "黑将", false], ["a", "黑士", false], ["b", "黑象", false], ["n", "黑马", false], ["r", "黑车", false], ["c", "黑炮", false], ["p", "黑卒", false],
   ];
   const MATE = E.MATE;
-  let detailsOpen = false;
   let suggestCache = null;   // {key, decision}
   let thinkToken = 0;
   let pendingThink = null;
+  let svgSeq = 0;
+  const teach = { step: 0, focus: false, playing: false, timer: null, candOpen: false, planesOpen: false };
+  const STAGE_NAMES = ["看到棋盘", "变成数字", "隐藏层计算", "得到局面分数", "试走每一步", "选出行动"];
 
   function fmt(v, d) { return (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)).toFixed(d); }
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -254,7 +256,7 @@
     const name = PIECE_NAMES[p];
     const rows = [];
     for (let r = 0; r < 10; r++) if (board[r][fc] === p) rows.push(r);
-    rows.sort((a, b) => side === RED ? a - b : b - a);   // 靠前（接近对方）的在前
+    rows.sort((a, b) => side === RED ? a - b : b - a);
     let prefix;
     if (rows.length >= 2) {
       const idx = rows.indexOf(fr);
@@ -301,7 +303,6 @@
     const [mv, val] = new E.Searcher(currentEvalFn(kind), depth).choose(restore(snap), depth, histKeys);
     const ms = performance.now() - t0;
     const cands = res.candidates.map((c) => ({ mv: c.mv, score: c.score, bound: c.bound, exact: c.exact, order: c.order }));
-    // 与第一名同分（按搜索给出的分数）的候选，如果只是上限，就补算精确分数，便于判断是否真的同分
     if (cands.length > 1) {
       const top = cands[0].score;
       for (let i = 1; i < cands.length; i++) {
@@ -331,154 +332,8 @@
     d.kind = "ai";
     d.played = played;
     d.playedScore = playedScore;
-    d.ply = state.records.length + 1;   // 走完之后的手数
+    d.ply = state.records.length + 1;
     return d;
-  }
-
-  function networkBlock() {
-    const pos = state.pos;
-    const stm = pos.side === RED ? "红方" : "黑方";
-    const who = state.over ? "" : (pos.side === state.human ? "（你）" : "（AI）");
-    let html = '<section class="think-step" id="step-position"><div class="think-head"><span class="think-no">1</span>现在的局面</div>';
-    if (!neural) {
-      html += '<p class="think-text">神经网络尚未加载，无法给出网络评分。';
-      html += '当前局面轮到<b>' + stm + '</b>' + who + '走，手写评估给出的分数是 <b>' + signed(E.heuristicEval(pos)) + '</b>。</p></section>';
-      return html;
-    }
-    const t = neural.inspect(pos);
-    const score = t.score;
-    const pct = Math.max(-100, Math.min(100, t.raw * 100));
-    html += '<p class="think-text">现在轮到<b>' + stm + '</b>' + who + '走。神经网络只看这个局面本身，给它打了 <b>' + signed(score) + '</b> 分（从' + stm + '的角度看）：' + verdictOf(score, stm) + '。</p>';
-    html += '<div class="score-box"><div class="score-num ' + (score > 0 ? "pos" : score < 0 ? "neg" : "") + '" id="net-score">' + signed(score) + '</div>';
-    html += '<div class="meter"><span class="meter-mid"></span><span class="meter-mark" style="left:' + (50 + pct / 2).toFixed(2) + '%"></span></div>';
-    html += '<div class="meter-labels"><span>← 不利于' + stm + '</span><span>0</span><span>利于' + stm + ' →</span></div></div>';
-    html += '<div class="flow compact">' +
-      '<div class="flow-box"><b>输入</b><span>局面编码<br>' + t.nonzero + ' 个非零</span></div><div class="flow-arrow">→</div>' +
-      '<div class="flow-box"><b>隐藏层</b><span>64 个单元<br>激活 ' + t.activeCount + ' 个</span></div><div class="flow-arrow">→</div>' +
-      '<div class="flow-box"><b>输出</b><span>分数<br>' + signed(score) + '</span></div></div>';
-    if (state.engine !== "neural" || !neural) {
-      html += '<p class="help">当前 AI 用手写评估选棋。这个局面的手写评估分数是 <b>' + signed(E.heuristicEval(pos)) + '</b>。上面的网络分数只用于观察。</p>';
-    } else {
-      html += '<p class="help">这一步只是给局面打分。AI 选哪一步，还要看它往后多看几步的结果，见下面第 2、3 步。</p>';
-    }
-
-    // 内部细节，默认折叠
-    const x = t.x;
-    html += '<details class="net-details" id="net-details"' + (detailsOpen ? " open" : "") + '><summary>查看网络内部计算</summary>';
-    html += '<div class="infer-step"><div class="step-title">输入：把局面编码成 1276 个数</div>';
-    html += '<p class="help">14 张棋子平面，每种棋子一张 10×9 的格子，棋子所在处为 1（黑方在上，与红方视角的棋盘一致）。</p><div class="planes">';
-    for (let i = 0; i < 14; i++) html += planeHtml(x, i);
-    html += '</div><div class="scalars">';
-    html += '<div class="srow"><div class="shead"><span>轮到谁走</span><b class="num">' + fmt(x[14 * 90], 0) + '</b></div><div class="snote">' + (x[14 * 90] === 1 ? "红方走，记为 1" : "黑方走，记为 0") + '</div></div>';
-    let counts = "";
-    for (let i = 0; i < 14; i++) counts += '<span class="cnt ' + (PLANE_INFO[i][2] ? "r" : "b") + '">' + PLANE_INFO[i][1] + " " + fmt(x[14 * 90 + 1 + i], 1) + "</span>";
-    html += '<div class="srow"><div class="shead"><span>各兵种数量 ÷ 5</span><b class="num">14 个</b></div><div class="snote cnts">' + counts + '</div></div>';
-    html += '<div class="srow"><div class="shead"><span>子力差（当前走子方视角）÷ 20</span><b class="num">' + fmt(x[x.length - 1], 3) + '</b></div></div>';
-    html += '</div></div>';
-
-    let maxAct = 0;
-    for (let j = 0; j < t.act.length; j++) maxAct = Math.max(maxAct, t.act[j]);
-    html += '<div class="infer-step"><div class="step-title">隐藏层：64 个单元</div>';
-    html += '<p class="help">每个单元对输入加权求和后用 ReLU 筛选，结果 ≤ 0 的不激活（灰色）。颜色越深激活越强。本次激活 <b>' + t.activeCount + '</b> 个。</p><div class="hidden-grid">';
-    for (let j = 0; j < t.act.length; j++) {
-      const a = t.act[j];
-      const on = a > 0;
-      const alpha = on && maxAct > 0 ? 0.18 + 0.82 * (a / maxAct) : 0;
-      const style = on ? ' style="background:rgba(30,100,200,' + alpha.toFixed(3) + ');color:' + (alpha > 0.55 ? "#fff" : "#1a2a44") + '"' : "";
-      const tip = "单元 " + (j + 1) + "：加权和 " + fmt(t.pre[j], 3) + "，ReLU 后 " + fmt(a, 3) + "，输出权重 " + fmt(t.W2[j], 3) + "，贡献 " + fmt(t.contrib[j], 3);
-      html += '<div class="hcell' + (on ? "" : " off") + '"' + style + ' title="' + esc(tip) + '">' + (j + 1) + '</div>';
-    }
-    html += '</div></div>';
-
-    const order = Array.from(t.contrib.keys()).sort((a, b) => Math.abs(t.contrib[b]) - Math.abs(t.contrib[a])).slice(0, 6);
-    let maxC = 0;
-    for (const j of order) maxC = Math.max(maxC, Math.abs(t.contrib[j]));
-    html += '<div class="infer-step"><div class="step-title">输出：汇总成一个分数</div>';
-    html += '<p class="help">激活值乘以输出权重后相加，加输出偏置 ' + fmt(t.b2, 4) + '，得到 z = ' + fmt(t.z, 4) + '；tanh(z) = ' + fmt(t.raw, 4) + '，再换算成整数分数 ' + signed(score) + '。</p>';
-    html += '<div class="contrib-title">对 z 影响最大的 6 个隐藏单元</div><div class="contribs">';
-    for (const j of order) {
-      const c = t.contrib[j];
-      const w = maxC > 0 ? Math.abs(c) / maxC * 50 : 0;
-      html += '<div class="crow"><span class="clabel">单元 ' + (j + 1) + '</span><span class="cbar"><span class="cfill ' + (c >= 0 ? "pos" : "neg") +
-        '" style="' + (c >= 0 ? "left:50%;" : "right:50%;") + 'width:' + w.toFixed(1) + '%"></span></span><span class="cval">' + fmt(c, 3) + '</span></div>';
-    }
-    html += '</div></div></details></section>';
-    return html;
-  }
-
-  function candidateScoreHtml(c) {
-    if (c.bound === "upper" && !isMate(c.score)) return '<span class="ub" title="搜索剪枝后得到的上限，真实分数不会比它更高">≤ ' + signed(c.score) + '</span>';
-    if (c.bound === "upper" && isMate(c.score)) return '<span class="ub">≤ ' + esc(scoreText(c.score)) + '</span>';
-    return esc(scoreText(c.score));
-  }
-
-  function decisionBlock(d, note) {
-    const stm = d.side === RED ? "红方" : "黑方";
-    const label = d.kind === "ai" ? "AI 刚才的选择" : "如果现在由 AI 走";
-    let html = '<section class="think-step" id="step-candidates"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div>';
-    html += '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + label + '</div>';
-    if (note) html += '<p class="help">' + note + '</p>';
-    const evalDesc = d.engine === "neural" ? "神经网络给后续局面打分" : "手写评估给后续局面打分";
-    html += '<p class="think-text">在' + (d.kind === "ai" ? "它走棋之前的局面" : "当前局面") + '里，轮到<b>' + stm + '</b>（AI）走，共有 <b>' + d.candidates.length +
-      '</b> 种合法走法。AI 把每一种都试走，再往后看共 <b>' + d.depth + '</b> 层，用' + evalDesc + '，得到下面的分数。分数从' + stm + '的角度看，越高越好。</p>';
-    if (d.engine !== "neural") html += '<p class="help warn-text">这次选择使用的是手写评估，不是神经网络。</p>';
-
-    const chosen = d.played || d.chosen;
-    html += '<ol class="cand-list" id="cand-list">';
-    d.candidates.forEach((c, i) => {
-      const isChosen = chosen && X.sameMove(c.mv, chosen);
-      html += '<li class="cand' + (isChosen ? " chosen" : "") + '" data-move="' + X.moveToStr(c.mv) + '" data-score="' + c.score + '" data-bound="' + c.bound + '">' +
-        '<span class="cand-rank">' + (i + 1) + '</span>' +
-        '<span class="cand-move"><b>' + esc(moveLabel(d.board, c.mv)) + '</b><small>' + X.moveToStr(c.mv) + '</small></span>' +
-        '<span class="cand-score">' + candidateScoreHtml(c) + '</span>' +
-        (isChosen ? '<span class="cand-flag">' + (d.kind === "ai" ? "已选" : "建议") + '</span>' : '') +
-        '</li>';
-    });
-    html += '</ol>';
-    if (d.candidates.some((c) => c.bound === "upper")) {
-      html += '<p class="help">带 “≤” 的分数是搜索为了加快速度而提前停止计算时得到的上限：这一步的真实分数不会更高，但可能更低。没有 “≤” 的是精确分数。排序按搜索给出的分数。</p>';
-    }
-    html += '</section>';
-
-    // 3. 结果
-    html += '<section class="think-step result" id="step-result"><div class="think-head"><span class="think-no">3</span>结果</div>';
-    if (!chosen) {
-      html += '<p class="think-text">这个局面没有合法走法。</p></section>';
-      return html;
-    }
-    const best = d.candidates.find((c) => X.sameMove(c.mv, chosen)) || d.candidates[0];
-    const others = d.candidates.filter((c) => !X.sameMove(c.mv, chosen));
-    const next = others[0];
-    html += '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + label + '</div>';
-    html += '<div class="result-move" id="result-move" data-move="' + X.moveToStr(chosen) + '">' + esc(moveLabel(d.board, chosen)) + '<small>' + X.moveToStr(chosen) + '</small></div>';
-    html += '<div class="result-meta">搜索后的分数 <b>' + esc(scoreText(d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : d.chosenScore)) +
-      '</b> · 搜索深度 <b>' + d.depth + '</b> · ' + engineName(d.engine) + '</div>';
-    let why = "";
-    if (!next) {
-      why = "这个局面只有这一种合法走法，所以只能走它。";
-    } else {
-      const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : best.score;
-      const nextName = esc(moveLabel(d.board, next.mv));
-      if (next.score < bs) {
-        if (next.bound === "upper") {
-          why = "它排在第一。第二名「" + nextName + "」的分数至多为 " + scoreText(next.score) + "，低于这一步的 " + scoreText(bs) + "，所以这一步更好。";
-        } else if (isMate(bs) || isMate(next.score)) {
-          why = "它排在第一。第二名是「" + nextName + "」（" + scoreText(next.score) + "），这一步的结果是 " + scoreText(bs) + "。";
-        } else {
-          why = "它排在第一，比第二名「" + nextName + "」高 " + (bs - next.score) + " 分（" + signed(bs) + " 对 " + signed(next.score) + "）。";
-        }
-      } else if (next.score === bs) {
-        const ties = others.filter((c) => c.score === bs).length;
-        why = "它和「" + nextName + "」" + (ties > 1 ? "等 " + ties + " 种走法" : "") + "的分数相同，都是 " + scoreText(bs) + "。同分时，AI 选搜索顺序中排在前面的那一步（搜索会先考虑吃子的走法）。";
-      } else {
-        why = "它的分数是 " + scoreText(bs) + "。";
-      }
-    }
-    html += '<p class="think-text" id="result-why">' + why + '</p>';
-    html += '<p class="help">分数是往后看 ' + d.depth + ' 层之后的结果，不是第 1 步里只看当前局面的分数，两者可能不同。</p>';
-    if (!d.agree) html += '<p class="help warn-text">注意：展示用的分析与实际选棋结果不一致。</p>';
-    html += '</section>';
-    return html;
   }
 
   function lastAiRecord() {
@@ -487,55 +342,394 @@
     return null;
   }
 
-  function renderInference() {
-    if (!inferBody) return;
-    const det = document.getElementById("net-details");
-    if (det) detailsOpen = det.open;
+  // ---------- 小棋盘 ----------
+  function miniBoard(board, opts) {
+    opts = opts || {};
+    const cell = opts.cell || 17, pad = opts.pad || 11;
+    const flipped = opts.flipped === undefined ? state.flipped : opts.flipped;
+    const Wd = pad * 2 + cell * 8, Ht = pad * 2 + cell * 9;
+    const uid = "ar" + (++svgSeq);
+    const P = (r, c) => [pad + (flipped ? 8 - c : c) * cell, pad + (flipped ? 9 - r : r) * cell];
+    let s = '<svg class="mini-board" viewBox="0 0 ' + Wd + ' ' + Ht + '" width="' + Wd + '" height="' + Ht + '" role="img" aria-label="棋盘示意">';
+    s += '<rect x="0" y="0" width="' + Wd + '" height="' + Ht + '" rx="4" fill="#f3d79a"/>';
+    const ln = (a, b) => '<line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '" stroke="#7a4a1d" stroke-width="0.8"/>';
+    for (let r = 0; r < 10; r++) s += ln(P(r, 0), P(r, 8));
+    for (let c = 0; c < 9; c++) {
+      if (c === 0 || c === 8) s += ln(P(0, c), P(9, c));
+      else { s += ln(P(0, c), P(4, c)); s += ln(P(5, c), P(9, c)); }
+    }
+    s += ln(P(0, 3), P(2, 5)) + ln(P(0, 5), P(2, 3)) + ln(P(7, 3), P(9, 5)) + ln(P(7, 5), P(9, 3));
+    const o1 = P(0, 0), o2 = P(9, 8);
+    s += '<rect x="' + (Math.min(o1[0], o2[0]) - 3) + '" y="' + (Math.min(o1[1], o2[1]) - 3) + '" width="' + (cell * 8 + 6) + '" height="' + (cell * 9 + 6) + '" fill="none" stroke="#7a4a1d" stroke-width="1.6"/>';
+    const arrows = opts.arrows || [];
+    const moved = new Set();
+    arrows.forEach((a) => { moved.add(a.mv[2] + "," + a.mv[3]); });
+    const rad = cell * 0.44;
+    for (let r = 0; r < 10; r++) for (let c = 0; c < 9; c++) {
+      const p = board[r][c];
+      if (p === ".") continue;
+      const [x, y] = P(r, c);
+      const red = X.colorOf(p) === RED;
+      const ghost = arrows.length && arrows.some((a) => a.mv[2] === r && a.mv[3] === c) && arrows.every((a) => !(a.mv[0] === r && a.mv[1] === c));
+      s += '<circle cx="' + x + '" cy="' + y + '" r="' + rad.toFixed(1) + '" fill="' + (ghost ? "#f8e6bd" : "#fff6df") + '" stroke="' + (red ? "#c62828" : "#1f1f1f") + '" stroke-width="1"' + (ghost ? ' stroke-dasharray="2 1.5" opacity="0.8"' : "") + '/>';
+      s += '<text x="' + x + '" y="' + (y + cell * 0.17).toFixed(1) + '" text-anchor="middle" font-size="' + (cell * 0.56).toFixed(1) + '" font-weight="700" fill="' + (red ? "#c62828" : "#1f1f1f") + '"' + (ghost ? ' opacity="0.55"' : "") + '>' + PIECE_NAMES[p] + '</text>';
+    }
+    if (arrows.length) {
+      s += '<defs>';
+      arrows.forEach((a, i) => {
+        s += '<marker id="' + uid + "-" + i + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="' + a.color + '"/></marker>';
+      });
+      s += '</defs>';
+      arrows.forEach((a, i) => {
+        const [x1, y1] = P(a.mv[0], a.mv[1]), [x2, y2] = P(a.mv[2], a.mv[3]);
+        const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+        const ex = x2 - dx / len * rad * 1.15, ey = y2 - dy / len * rad * 1.15;
+        const sx = x1 + dx / len * rad * 0.6, sy = y1 + dy / len * rad * 0.6;
+        s += '<line x1="' + sx.toFixed(1) + '" y1="' + sy.toFixed(1) + '" x2="' + ex.toFixed(1) + '" y2="' + ey.toFixed(1) + '" stroke="' + a.color + '" stroke-width="' + (a.width || 2.2) + '" stroke-linecap="round" marker-end="url(#' + uid + "-" + i + ')"' + (a.dash ? ' stroke-dasharray="4 2"' : "") + ' opacity="' + (a.opacity || 0.95) + '"/>';
+        if (a.label) {
+          const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+          s += '<circle cx="' + mx.toFixed(1) + '" cy="' + my.toFixed(1) + '" r="6" fill="' + a.color + '" stroke="#fff" stroke-width="1"/>';
+          s += '<text x="' + mx.toFixed(1) + '" y="' + (my + 3).toFixed(1) + '" text-anchor="middle" font-size="8" font-weight="700" fill="#fff">' + a.label + '</text>';
+        }
+      });
+    }
+    s += '</svg>';
+    return s;
+  }
+
+  // ---------- 各阶段 ----------
+  function stageWrap(n, title, principle, body, extraClass) {
+    return '<section class="tstage' + (extraClass ? " " + extraClass : "") + '" id="tstage-' + n + '" data-stage="' + n + '">' +
+      '<div class="tstage-head"><span class="tstage-no">' + n + '</span><span class="tstage-title">' + title + '</span></div>' +
+      '<p class="tstage-principle">' + principle + '</p>' +
+      '<div class="tstage-body">' + body + '</div></section>';
+  }
+
+  function countPieces(board) {
+    let red = 0, black = 0;
+    for (const row of board) for (const p of row) if (p !== ".") { if (X.colorOf(p) === RED) red++; else black++; }
+    return { red, black };
+  }
+
+  function stage1(ctx) {
+    const stm = ctx.side === RED ? "红方" : "黑方";
+    const cnt = countPieces(ctx.board);
+    let body = '<div class="s1"><div class="s1-board">' + miniBoard(ctx.board, { cell: 20, pad: 12 }) + '</div>';
+    body += '<div class="s1-info">';
+    body += '<div class="s1-row"><span>观察的局面</span><b>' + esc(ctx.posLabel) + '</b></div>';
+    body += '<div class="s1-row"><span>轮到</span><b class="' + (ctx.side === RED ? "c-red" : "c-black") + '">' + stm + '（' + (ctx.moverIsAI ? "AI" : "你") + '）</b></div>';
+    body += '<div class="s1-row"><span>棋子</span><b><span class="c-red">红 ' + cnt.red + '</span> · <span class="c-black">黑 ' + cnt.black + '</span></b></div>';
+    body += '<div class="s1-row"><span>往后看</span><b>' + ctx.depth + ' 层</b></div>';
+    body += '</div></div>';
+    body += '<p class="tstage-note">' + esc(ctx.decisionLabel) + '。整个演示都围绕这个局面展开。</p>';
+    return stageWrap(1, "看到棋盘", "一切从棋盘上的局面开始：每个棋子在哪里，以及轮到谁走。", body);
+  }
+
+  function stage2(ctx) {
+    if (!neural) return stageWrap(2, "变成数字", "神经网络不能直接看棋盘，要先把局面变成一串数字。", '<p class="tstage-note">神经网络尚未加载。</p>');
+    const pos = new X.Position(ctx.board, ctx.side);
+    const t = neural.inspect(pos);
+    ctx.trace = t;
+    const x = t.x;
+    // 示例：选一张有棋子的平面
+    let ex = 5;
+    const cntOf = (i) => Math.round(x[14 * 90 + 1 + i] * 5);
+    if (!cntOf(ex)) { for (let i = 0; i < 14; i++) if (cntOf(i)) { ex = i; break; } }
+    let cells = "";
+    for (let r = 0; r < 10; r++) for (let c = 0; c < 9; c++) {
+      const on = x[ex * 90 + r * 9 + c] !== 0;
+      cells += '<i class="' + (on ? (PLANE_INFO[ex][2] ? "on r" : "on b") : "") + '">' + (on ? "1" : "") + '</i>';
+    }
+    let body = '<div class="s2-flow">';
+    body += '<div class="s2-src">' + miniBoard(ctx.board, { cell: 13, pad: 8 }) + '<span>棋盘</span></div>';
+    body += '<div class="s2-arrow">→<small>每种棋子<br>一张表</small></div>';
+    body += '<div class="s2-plane"><div class="num-grid">' + cells + '</div><span>' + PLANE_INFO[ex][1] + '的位置表<br>有子 = 1，空 = 0</span></div>';
+    body += '</div>';
+    body += '<div class="s2-sub">14 张位置表（每种棋子一张，数字是这种棋子的个数）</div><div class="chips">';
+    for (let i = 0; i < 14; i++) {
+      const [ch, name, red] = PLANE_INFO[i];
+      body += '<span class="chip ' + (red ? "r" : "b") + (cntOf(i) ? "" : " zero") + '"><b>' + PIECE_NAMES[ch] + '</b><small>' + cntOf(i) + '</small></span>';
+    }
+    body += '</div>';
+    const sideVal = x[14 * 90];
+    const mat = x[x.length - 1];
+    body += '<div class="s2-sub">另外 16 个数字</div><div class="extras">';
+    body += '<div class="extra"><span>轮到谁走</span><b>' + fmt(sideVal, 0) + '</b><small>' + (sideVal === 1 ? "红方走记 1" : "黑方走记 0") + '</small></div>';
+    body += '<div class="extra"><span>各兵种数量</span><b>14 个</b><small>每种数量 ÷ 5</small></div>';
+    body += '<div class="extra"><span>子力差</span><b>' + fmt(mat, 2) + '</b><small>从走子方看</small></div>';
+    body += '</div>';
+    body += '<div class="s2-total">合计 <b>14 × 90 + 16 = ' + x.length + '</b> 个数字，其中 <b>' + t.nonzero + '</b> 个不是 0。这就是网络的输入。</div>';
+    body += '<details class="net-details" id="planes-details"' + (teach.planesOpen ? " open" : "") + '><summary>展开 14 张位置表</summary><div class="planes">';
+    for (let i = 0; i < 14; i++) body += planeHtml(x, i);
+    body += '</div></details>';
+    return stageWrap(2, "变成数字", "网络只认识数字：把每种棋子的位置分别记成一张 0/1 表，再加上轮到谁走等信息。", body);
+  }
+
+  function hiddenGrid(t) {
+    let maxAct = 0;
+    for (let j = 0; j < t.act.length; j++) maxAct = Math.max(maxAct, t.act[j]);
+    let html = '<div class="hidden-grid">';
+    for (let j = 0; j < t.act.length; j++) {
+      const a = t.act[j];
+      const on = a > 0;
+      const alpha = on && maxAct > 0 ? 0.18 + 0.82 * (a / maxAct) : 0;
+      const style = on ? ' style="background:rgba(30,100,200,' + alpha.toFixed(3) + ');color:' + (alpha > 0.55 ? "#fff" : "#1a2a44") + '"' : "";
+      const tip = "单元 " + (j + 1) + "：加权和 " + fmt(t.pre[j], 3) + "，ReLU 后 " + fmt(a, 3) + "，输出权重 " + fmt(t.W2[j], 3) + "，贡献 " + fmt(t.contrib[j], 3);
+      html += '<div class="hcell' + (on ? "" : " off") + '"' + style + ' title="' + esc(tip) + '">' + (j + 1) + '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function stage3(ctx) {
+    const t = ctx.trace;
+    if (!t) return stageWrap(3, "隐藏层计算", "每个隐藏单元把输入加权求和，再用 ReLU 去掉负数。", '<p class="tstage-note">神经网络尚未加载。</p>');
+    // 示例单元：激活最强的那个
+    let best = 0;
+    for (let j = 1; j < t.act.length; j++) if (t.act[j] > t.act[best]) best = j;
+    let body = '<div class="s3">';
+    body += '<div class="s3-in"><b>' + t.x.length + '</b><span>个输入<br>数字</span></div>';
+    body += '<div class="s3-arrow">→<small>各自<br>加权求和</small></div>';
+    body += '<div class="s3-grid">' + hiddenGrid(t) + '<span>64 个隐藏单元</span></div>';
+    body += '</div>';
+    body += '<div class="legend"><span><i class="lg on"></i>激活（蓝色越深越强）</span><span><i class="lg off"></i>未激活（≤ 0）</span><span>本次激活 <b>' + t.activeCount + '</b> / 64</span></div>';
+    const pre = t.pre[best], act = t.act[best];
+    body += '<div class="relu"><div class="relu-title">以激活最强的单元 ' + (best + 1) + ' 为例</div>';
+    body += '<div class="relu-line"><span class="rbox">加权和<br><b>' + fmt(pre, 3) + '</b></span><span class="rarrow">→ ReLU →</span><span class="rbox ' + (act > 0 ? "lit" : "") + '">保留<br><b>' + fmt(act, 3) + '</b></span></div>';
+    body += '<div class="relu-rule">ReLU 规则：加权和大于 0 就原样保留，小于等于 0 就变成 0（这个单元不激活）。</div></div>';
+    return stageWrap(3, "隐藏层计算", "64 个隐藏单元各自给输入数字加权求和，再用 ReLU 把负数变成 0，得到一组“激活值”。", body);
+  }
+
+  function stage4(ctx) {
+    const t = ctx.trace;
+    const stm = ctx.side === RED ? "红方" : "黑方";
+    if (!t) {
+      const h = E.heuristicEval(new X.Position(ctx.board, ctx.side));
+      return stageWrap(4, "得到局面分数", "网络把隐藏层的结果汇总成一个分数。", '<div class="score-box"><div class="score-num">' + signed(h) + '</div></div><p class="tstage-note">神经网络尚未加载，这里是手写评估的分数。</p>');
+    }
+    const score = t.score;
+    const pct = Math.max(-100, Math.min(100, t.raw * 100));
+    let sumC = 0;
+    for (let j = 0; j < t.contrib.length; j++) sumC += t.contrib[j];
+    let body = '<div class="s4-flow">';
+    body += '<div class="fbox"><b>64</b><span>个激活值<br>各乘输出权重</span></div><div class="farrow">→<small>相加</small></div>';
+    body += '<div class="fbox"><b>' + fmt(t.z, 3) + '</b><span>z<br>含偏置 ' + fmt(t.b2, 3) + '</span></div><div class="farrow">→<small>tanh</small></div>';
+    body += '<div class="fbox"><b>' + fmt(t.raw, 3) + '</b><span>压缩到<br>−1 到 1</span></div><div class="farrow">→<small>换算</small></div>';
+    body += '<div class="fbox out"><b>' + signed(score) + '</b><span>局面<br>分数</span></div>';
+    body += '</div>';
+    body += '<div class="score-box"><div class="score-num ' + (score > 0 ? "pos" : score < 0 ? "neg" : "") + '" id="net-score" data-score="' + score + '">' + signed(score) + '</div>';
+    body += '<div class="meter"><span class="meter-mid"></span><span class="meter-mark" style="left:' + (50 + pct / 2).toFixed(2) + '%"></span></div>';
+    body += '<div class="meter-labels"><span>← 不利于' + stm + '</span><span>0</span><span>利于' + stm + ' →</span></div></div>';
+    body += '<p class="tstage-note center">从<b>' + stm + '</b>（当前走子方）的角度看：<b>' + verdictOf(score, stm) + '</b>。正分表示' + stm + '占优，负分表示吃亏。</p>';
+    const order = Array.from(t.contrib.keys()).sort((a, b) => Math.abs(t.contrib[b]) - Math.abs(t.contrib[a])).slice(0, 5);
+    let maxC = 0;
+    for (const j of order) maxC = Math.max(maxC, Math.abs(t.contrib[j]));
+    body += '<details class="net-details"><summary>哪些隐藏单元对分数影响最大</summary><div class="contribs">';
+    for (const j of order) {
+      const c = t.contrib[j];
+      const w = maxC > 0 ? Math.abs(c) / maxC * 50 : 0;
+      body += '<div class="crow"><span class="clabel">单元 ' + (j + 1) + '</span><span class="cbar"><span class="cfill ' + (c >= 0 ? "pos" : "neg") +
+        '" style="' + (c >= 0 ? "left:50%;" : "right:50%;") + 'width:' + w.toFixed(1) + '%"></span></span><span class="cval">' + fmt(c, 3) + '</span></div>';
+    }
+    body += '</div><p class="help">所有单元的贡献相加（' + fmt(sumC, 3) + '）再加上偏置，就是 z。</p></details>';
+    body += '<div class="bridge"><b>注意：</b>神经网络到这里就结束了。它只给<b>局面</b>打分，<b>不会直接说出该走哪一步</b>。要决定走法，需要下一步的搜索。</div>';
+    if (ctx.kind !== "neural") body += '<p class="tstage-note warn-text">当前 AI 选用手写评估来打分，上面的网络分数只用于观察；第 5、6 步的搜索分数来自手写评估（这个局面为 ' + signed(E.heuristicEval(new X.Position(ctx.board, ctx.side))) + '）。</p>';
+    return stageWrap(4, "得到局面分数", "把激活的隐藏单元按各自的输出权重加起来，再压缩、换算，得到一个表示局面好坏的分数。", body);
+  }
+
+  function candScoreText(c) {
+    if (c.bound === "upper") return "≤ " + scoreText(c.score);
+    return scoreText(c.score);
+  }
+
+  function barWidth(v, lo, hi) {
+    if (isMate(v)) return v > 0 ? 100 : 2;
+    if (hi === lo) return 50;
+    return 4 + 96 * (v - lo) / (hi - lo);
+  }
+
+  const CAND_COLORS = ["#e65100", "#1565c0", "#2e7d32", "#6a1b9a"];
+
+  function stage5(ctx) {
+    const d = ctx.decision;
+    const principle = "搜索把每种合法走法都试走一遍，往后推演 " + ctx.depth + " 层，末端的局面交给" + (ctx.kind === "neural" ? "神经网络" : "手写评估") + "打分，再把分数换算回当前走子方。";
+    if (!d) {
+      return stageWrap(5, "试走每一步", principle, '<p class="tstage-note">' + esc(ctx.pendingText || "正在比较各种走法…") + '</p>', "pending");
+    }
+    const stm = d.side === RED ? "红方" : "黑方";
+    const chosen = d.played || d.chosen;
+    const cands = d.candidates;
+    const top = cands.slice(0, 4);
+    let body = '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + esc(ctx.decisionLabel) + '</div>';
+    body += '<p class="tstage-note">轮到<b>' + stm + '</b>走，共有 <b>' + cands.length + '</b> 种合法走法。分数从' + stm + '的角度看，越高越好。</p>';
+    // 总览：在棋盘上画出前几名的走法
+    const arrows = top.map((c, i) => ({ mv: c.mv, color: CAND_COLORS[i], width: chosen && X.sameMove(c.mv, chosen) ? 3 : 2, label: String(i + 1), dash: !(chosen && X.sameMove(c.mv, chosen)) })).reverse();
+    body += '<div class="s5-overview"><div>' + miniBoard(d.board, { cell: 18, pad: 11, arrows }) + '</div><div class="s5-legend">';
+    top.forEach((c, i) => {
+      body += '<div class="s5-li"><i style="background:' + CAND_COLORS[i] + '">' + (i + 1) + '</i><span>' + esc(moveLabel(d.board, c.mv)) + '</span><b>' + esc(candScoreText(c)) + '</b></div>';
+    });
+    body += '<div class="help">箭头是排名前 ' + top.length + ' 的走法，实线是第 1 名。</div></div></div>';
+
+    const finite = cands.map((c) => c.score).filter((v) => !isMate(v));
+    const lo = Math.min.apply(null, finite.length ? finite : [0]);
+    const hi = Math.max.apply(null, finite.length ? finite : [1]);
+    body += '<div class="bars">';
+    top.forEach((c, i) => {
+      const isChosen = chosen && X.sameMove(c.mv, chosen);
+      const w = barWidth(c.score, lo, hi);
+      body += '<div class="bar-row' + (isChosen ? " chosen" : "") + '" data-move="' + X.moveToStr(c.mv) + '" data-score="' + c.score + '" data-bound="' + c.bound + '">';
+      body += '<div class="bar-thumb">' + miniBoard(d.board, { cell: 9, pad: 5, arrows: [{ mv: c.mv, color: CAND_COLORS[i], width: 2 }] }) + '</div>';
+      body += '<div class="bar-main"><div class="bar-name"><span class="bar-rank" style="background:' + CAND_COLORS[i] + '">' + (i + 1) + '</span><b>' + esc(moveLabel(d.board, c.mv)) + '</b><small>' + X.moveToStr(c.mv) + '</small>' +
+        (isChosen ? '<span class="cand-flag">' + (d.kind === "ai" ? "已选" : "最佳") + '</span>' : "") + '</div>';
+      body += '<div class="bar-track"><div class="bar-fill' + (c.bound === "upper" ? " upper" : "") + '" style="width:' + w.toFixed(1) + '%;background:' + CAND_COLORS[i] + '"></div></div></div>';
+      body += '<div class="bar-score">' + esc(candScoreText(c)) + '</div></div>';
+    });
+    body += '</div>';
+    if (cands.length > top.length) {
+      body += '<details class="net-details" id="cand-details"' + (teach.candOpen ? " open" : "") + '><summary>查看全部 ' + cands.length + ' 种走法</summary><ol class="cand-list" id="cand-list">';
+      cands.forEach((c, i) => {
+        const isChosen = chosen && X.sameMove(c.mv, chosen);
+        body += '<li class="cand' + (isChosen ? " chosen" : "") + '" data-move="' + X.moveToStr(c.mv) + '" data-score="' + c.score + '" data-bound="' + c.bound + '">' +
+          '<span class="cand-rank">' + (i + 1) + '</span>' +
+          '<span class="cand-move"><b>' + esc(moveLabel(d.board, c.mv)) + '</b><small>' + X.moveToStr(c.mv) + '</small></span>' +
+          '<span class="cand-score">' + esc(candScoreText(c)) + '</span>' +
+          (isChosen ? '<span class="cand-flag">' + (d.kind === "ai" ? "已选" : "最佳") + '</span>' : '') +
+          '</li>';
+      });
+      body += '</ol></details>';
+    }
+    if (cands.some((c) => c.bound === "upper")) {
+      body += '<p class="help">带 “≤” 的分数是搜索为了加快速度提前停止计算时得到的上限：真实分数不会更高，但可能更低。斜纹柱表示上限。</p>';
+    }
+    body += '<p class="help">这里的分数是往后看 ' + d.depth + ' 层之后的结果，和第 4 步只看当前局面的分数不是一回事。</p>';
+    return stageWrap(5, "试走每一步", principle, body);
+  }
+
+  function stage6(ctx) {
+    const d = ctx.decision;
+    const principle = "比较所有候选走法的搜索分数，选出分数最高的那一步，这就是最终的行动。";
+    if (!d) return stageWrap(6, "选出行动", principle, '<p class="tstage-note">' + esc(ctx.pendingText || "等待比较结果…") + '</p>', "pending");
+    const chosen = d.played || d.chosen;
+    if (!chosen) return stageWrap(6, "选出行动", principle, '<p class="tstage-note">这个局面没有合法走法。</p>');
+    const stm = d.side === RED ? "红方" : "黑方";
+    const best = d.candidates.find((c) => X.sameMove(c.mv, chosen)) || d.candidates[0];
+    const others = d.candidates.filter((c) => !X.sameMove(c.mv, chosen));
+    const next = others[0];
+    const bs = d.kind === "ai" && d.playedScore !== undefined ? d.playedScore : best.score;
+    let body = '<div class="decision-tag ' + (d.kind === "ai" ? "past" : "suggest") + '">' + esc(ctx.decisionLabel) + '</div>';
+    body += '<div class="s6"><div class="s6-board">' + miniBoard(d.board, { cell: 20, pad: 12, arrows: [{ mv: chosen, color: "#e65100", width: 3.2 }] }) + '</div>';
+    body += '<div class="s6-info"><div class="s6-kicker">' + (d.kind === "ai" ? "AI 走出了" : "AI 会走") + '</div>';
+    body += '<div class="result-move" id="result-move" data-move="' + X.moveToStr(chosen) + '">' + esc(chineseMove(d.board, chosen)) + '</div>' + (d.board[chosen[2]][chosen[3]] !== '.' ? '<div class="s6-cap">吃' + PIECE_NAMES[d.board[chosen[2]][chosen[3]]] + '</div>' : '');
+    body += '<div class="result-meta"><small>' + X.moveToStr(chosen) + '</small> · 搜索分数 <b id="result-score" data-score="' + bs + '">' + esc(scoreText(bs)) + '</b></div>';
+    body += '<div class="result-meta">深度 ' + d.depth + ' · ' + engineName(d.engine) + '打分</div></div></div>';
+    if (next) {
+      const finite = [bs, next.score].filter((v) => !isMate(v));
+      const lo = Math.min(0, ...finite), hi = Math.max(1, ...finite);
+      body += '<div class="vs">';
+      body += '<div class="vs-row chosen"><span class="vs-tag">选出</span><span class="vs-name">' + esc(moveLabel(d.board, chosen)) + '</span><span class="vs-track"><i style="width:' + barWidth(bs, lo, hi).toFixed(1) + '%;background:#e65100"></i></span><b>' + esc(scoreText(bs)) + '</b></div>';
+      body += '<div class="vs-row"><span class="vs-tag">第二</span><span class="vs-name">' + esc(moveLabel(d.board, next.mv)) + '</span><span class="vs-track"><i class="' + (next.bound === "upper" ? "upper" : "") + '" style="width:' + barWidth(next.score, lo, hi).toFixed(1) + '%;background:#90a4ae"></i></span><b>' + esc(candScoreText(next)) + '</b></div>';
+      body += '</div>';
+    }
+    let why = "";
+    if (!next) why = "这个局面只有这一种合法走法，所以只能走它。";
+    else {
+      const nextName = esc(moveLabel(d.board, next.mv));
+      if (next.score < bs) {
+        if (next.bound === "upper") why = "第二名「" + nextName + "」的分数至多为 " + scoreText(next.score) + "，低于这一步的 " + scoreText(bs) + "，所以这一步更好。";
+        else if (isMate(bs) || isMate(next.score)) why = "这一步的结果是 " + scoreText(bs) + "，第二名「" + nextName + "」是 " + scoreText(next.score) + "。";
+        else why = "这一步比第二名「" + nextName + "」高 " + (bs - next.score) + " 分（" + signed(bs) + " 对 " + signed(next.score) + "），所以被选中。";
+      } else if (next.score === bs) {
+        const ties = others.filter((c) => c.score === bs).length;
+        why = "它和「" + nextName + "」" + (ties > 1 ? "等 " + ties + " 种走法" : "") + "分数相同，都是 " + scoreText(bs) + "。同分时选搜索顺序中靠前的那一步（搜索先考虑吃子）。";
+      } else why = "它的分数是 " + scoreText(bs) + "。";
+    }
+    body += '<p class="tstage-note" id="result-why">' + why + '</p>';
+    body += '<div class="bridge chain"><span>棋盘</span>→<span>数字</span>→<span>隐藏层</span>→<span>局面分数</span>→<span>搜索比较各走法</span>→<span class="end">选出 ' + esc(chineseMove(d.board, chosen)) + '</span></div>';
+    body += '<p class="help">小结：神经网络负责给局面打分；搜索负责试走和比较，最后选出行动。分数从' + stm + '的角度看。</p>';
+    if (!d.agree) body += '<p class="help warn-text">注意：展示用的分析与实际选棋结果不一致。</p>';
+    if (d.kind === "ai" && d.played && d.chosen && !X.sameMove(d.played, d.chosen)) body += '<p class="help warn-text">注意：实际走出的一步与分析选出的一步不同。</p>';
+    return stageWrap(6, "选出行动", principle, body);
+  }
+
+  // ---------- 组装 ----------
+  function buildContext() {
     const usingNeural = state.engine === "neural" && !!neural;
-    if (state.engine === "heuristic" || !neural) {
-      inferMode.textContent = neural ? "当前 AI 用手写评估选棋。下面按步骤展示它怎样比较走法并做出选择。" : "模型尚未加载，AI 暂时用手写评估选棋。";
-      inferMode.className = "infer-mode warn";
-    } else {
-      inferMode.textContent = "神经网络负责给局面打分，AI 再用搜索往后看几步，比较各种走法后选出一步。下面按这个顺序展示。";
-      inferMode.className = "infer-mode";
-    }
-
-    let html = networkBlock();
-
-    if (state.thinking) {
-      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">AI 正在思考…</p></section>';
-      inferBody.innerHTML = html;
-      return;
-    }
-
-    const aiRec = lastAiRecord();
+    const kind = usingNeural ? "neural" : "heuristic";
+    const ctx = { kind, decision: null, pendingText: "" };
+    const aiRec = !state.thinking ? lastAiRecord() : null;
     if (aiRec) {
       const d = aiRec.decision;
-      const note = "这是 AI 在第 " + d.ply + " 手做出的选择，会一直显示到 AI 下一次走棋。";
-      html += decisionBlock(d, note);
-      inferBody.dataset.mode = "ai";
-      inferBody.dataset.chosen = d.played ? X.moveToStr(d.played) : "";
-    } else if (state.over) {
-      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">对局已结束。</p></section>';
-      inferBody.dataset.mode = "over";
-    } else if (state.pos.side === state.human) {
-      const kind = usingNeural ? "neural" : "heuristic";
-      const key = state.pos.key() + "|" + state.depth + "|" + kind + "|" + state.records.length + "|" + historyKeys().join(",");
-      if (suggestCache && suggestCache.key === key) {
-        html += decisionBlock(suggestCache.decision, "现在轮到你走。下面是假如现在由 AI 来走，它会怎样比较和选择。");
-        inferBody.dataset.mode = "suggest";
-        inferBody.dataset.chosen = suggestCache.decision.chosen ? X.moveToStr(suggestCache.decision.chosen) : "";
-      } else {
-        html += '<section class="think-step" id="step-candidates"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">正在比较各种走法…</p></section>';
-        inferBody.dataset.mode = "pending";
-        scheduleSuggestion(key, kind);
-      }
-    } else {
-      html += '<section class="think-step"><div class="think-head"><span class="think-no">2</span>它在比较哪些走法</div><p class="think-text">等待 AI 走棋…</p></section>';
+      ctx.decision = d;
+      ctx.board = d.board; ctx.side = d.side; ctx.depth = d.depth; ctx.kind = d.engine;
+      ctx.mode = "ai";
+      ctx.posLabel = "AI 第 " + d.ply + " 手之前";
+      ctx.decisionLabel = "AI 刚才的选择（第 " + d.ply + " 手）";
+      ctx.moverIsAI = true;
+      ctx.banner = "下面演示 AI 在第 " + d.ply + " 手走棋之前，是怎样一步步选出这一步的。";
+      return ctx;
     }
-    inferBody.innerHTML = html;
-    inferBody.dataset.key = state.pos.key();
+    ctx.board = state.pos.board; ctx.side = state.pos.side; ctx.depth = state.depth;
+    ctx.moverIsAI = state.pos.side !== state.human;
+    if (state.thinking) {
+      ctx.mode = "thinking";
+      ctx.posLabel = "当前局面";
+      ctx.decisionLabel = "AI 正在决定";
+      ctx.pendingText = "AI 正在思考，比较各种走法…";
+      ctx.banner = "AI 正在思考。下面先展示它看到的局面和网络的计算。";
+      return ctx;
+    }
+    if (state.over) {
+      ctx.mode = "over";
+      ctx.posLabel = "终局局面";
+      ctx.decisionLabel = "对局已结束";
+      ctx.pendingText = "对局已结束：" + state.resultText;
+      ctx.banner = "对局已结束。下面展示网络对终局局面的计算。";
+      return ctx;
+    }
+    if (state.pos.side === state.human) {
+      const key = state.pos.key() + "|" + state.depth + "|" + kind + "|" + state.records.length + "|" + historyKeys().join(",");
+      ctx.mode = "suggest";
+      ctx.posLabel = "当前局面";
+      ctx.decisionLabel = "如果现在由 AI 走";
+      ctx.moverIsAI = false;
+      ctx.banner = "现在轮到你走。下面演示：如果现在由 AI 来走，它会怎样一步步选出行动。";
+      if (suggestCache && suggestCache.key === key) ctx.decision = suggestCache.decision;
+      else { ctx.mode = "pending"; ctx.pendingText = "正在比较各种走法…"; ctx.scheduleKey = key; }
+      return ctx;
+    }
+    ctx.mode = "wait";
+    ctx.posLabel = "当前局面";
+    ctx.pendingText = "等待 AI 走棋…";
+    ctx.banner = "等待 AI 走棋。";
+    return ctx;
   }
+
+  function renderInference() {
+    if (!inferBody) return;
+    const cd = document.getElementById("cand-details");
+    if (cd) teach.candOpen = cd.open;
+    const pd = document.getElementById("planes-details");
+    if (pd) teach.planesOpen = pd.open;
+    const ctx = buildContext();
+    const usingNeural = state.engine === "neural" && !!neural;
+    inferMode.textContent = ctx.banner + (usingNeural ? "" : (neural ? "（当前 AI 用手写评估选棋）" : "（模型尚未加载）"));
+    inferMode.className = "infer-mode" + (usingNeural ? "" : " warn");
+    let html = "";
+    html += stage1(ctx);
+    html += stage2(ctx);
+    html += stage3(ctx);
+    html += stage4(ctx);
+    html += stage5(ctx);
+    html += stage6(ctx);
+    inferBody.innerHTML = html;
+    inferBody.dataset.mode = ctx.mode;
+    inferBody.dataset.key = state.pos.key();
+    inferBody.dataset.chosen = ctx.decision && (ctx.decision.played || ctx.decision.chosen) ? X.moveToStr(ctx.decision.played || ctx.decision.chosen) : "";
+    inferBody.dataset.decisionScore = ctx.decision ? String(ctx.decision.kind === "ai" && ctx.decision.playedScore !== undefined ? ctx.decision.playedScore : ctx.decision.chosenScore) : "";
+    inferBody.dataset.analyzedSide = String(ctx.side);
+    applyTeachView(false);
+    if (ctx.scheduleKey) scheduleSuggestion(ctx.scheduleKey, kind0(ctx));
+  }
+  function kind0(ctx) { return ctx.kind; }
 
   function scheduleSuggestion(key, kind) {
     if (pendingThink === key) return;
@@ -554,6 +748,76 @@
       renderInference();
     }, 20);
   }
+
+  // ---------- 分步控制 ----------
+  function applyTeachView(scroll) {
+    const stages = inferBody.querySelectorAll(".tstage");
+    stages.forEach((el) => {
+      const n = Number(el.dataset.stage);
+      el.classList.toggle("current", teach.step === n);
+      el.classList.toggle("hidden-stage", teach.focus && teach.step !== 0 && n !== teach.step);
+      el.classList.toggle("future", teach.step !== 0 && n > teach.step);
+    });
+    if (teach.focus && teach.step === 0) {
+      stages.forEach((el) => el.classList.toggle("hidden-stage", Number(el.dataset.stage) !== 1));
+    }
+    const pos = document.getElementById("teach-pos");
+    if (pos) pos.textContent = teach.step === 0 ? "全部 6 步" : "第 " + teach.step + " / 6 步 · " + STAGE_NAMES[teach.step - 1];
+    document.querySelectorAll("#teach-dots button").forEach((b) => b.classList.toggle("active", Number(b.dataset.step) === teach.step));
+    const vb = document.getElementById("teach-view");
+    if (vb) { vb.textContent = teach.focus ? "显示全部" : "只看这一步"; vb.classList.toggle("active", teach.focus); }
+    const pb = document.getElementById("teach-play");
+    if (pb) { pb.textContent = teach.playing ? "暂停" : "逐步播放"; pb.classList.toggle("active", teach.playing); }
+    const panel = document.getElementById("infer-panel");
+    if (panel) { panel.dataset.step = String(teach.step); panel.dataset.focus = teach.focus ? "1" : "0"; }
+    if (scroll && teach.step >= 1) {
+      const el = document.getElementById("tstage-" + teach.step);
+      if (el && !teach.focus) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function stopPlay() {
+    teach.playing = false;
+    if (teach.timer) { clearInterval(teach.timer); teach.timer = null; }
+  }
+
+  function gotoStep(n, scroll) {
+    teach.step = Math.max(0, Math.min(6, n));
+    applyTeachView(scroll !== false);
+  }
+
+  function setupTeachControls() {
+    const dots = document.getElementById("teach-dots");
+    if (!dots) return;
+    let h = '<button type="button" data-step="0" title="显示全部">全</button>';
+    for (let i = 1; i <= 6; i++) h += '<button type="button" data-step="' + i + '" title="' + STAGE_NAMES[i - 1] + '">' + i + '</button>';
+    dots.innerHTML = h;
+    dots.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      stopPlay();
+      gotoStep(Number(b.dataset.step));
+    };
+    document.getElementById("teach-prev").onclick = () => { stopPlay(); gotoStep(teach.step <= 1 ? 6 : teach.step - 1); };
+    document.getElementById("teach-next").onclick = () => { stopPlay(); gotoStep(teach.step >= 6 ? 1 : teach.step + 1); };
+    document.getElementById("teach-view").onclick = () => {
+      teach.focus = !teach.focus;
+      if (teach.focus && teach.step === 0) teach.step = 1;
+      applyTeachView(true);
+    };
+    document.getElementById("teach-play").onclick = () => {
+      if (teach.playing) { stopPlay(); applyTeachView(false); return; }
+      teach.playing = true;
+      if (teach.step === 0 || teach.step >= 6) teach.step = 1;
+      applyTeachView(true);
+      teach.timer = setInterval(() => {
+        if (teach.step >= 6) { stopPlay(); applyTeachView(false); return; }
+        teach.step++;
+        applyTeachView(true);
+      }, 2600);
+    };
+  }
+  setupTeachControls();
 
   function renderList() {
     listEl.innerHTML = "";
