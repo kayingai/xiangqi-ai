@@ -574,3 +574,12 @@ body.splitting .board { pointer-events: none; }
   .pane-think { overflow-x: hidden; }
   .pane-think[data-view="trad"] { overflow-x: hidden; overflow-y: auto; }
 }
+
+/* 过程播放：不重建节点，关闭入场动画，未到的步骤只变淡，结果区预先占位 */
+.pstep, .proc-result { animation: none; }
+.pstep .pbody, .pstep .pmark { transition: background-color 0.25s ease, border-color 0.25s ease, opacity 0.25s ease, box-shadow 0.25s ease; }
+.pstep.waiting .pbody { opacity: 0.5; }
+.pstep.waiting .pmark { opacity: 0.6; }
+.proc-result.hold { visibility: hidden; }
+/* 还没轮到的步骤：保留占位，内容暂不显示，轮到时再出现 */
+.pstep.waiting .pbody > :not(.ptitle) { visibility: hidden; }
