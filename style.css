@@ -474,3 +474,102 @@ body.splitting .board { pointer-events: none; }
 
 /* 分屏版用 transform 缩放棋盘，取消旧的 zoom，避免窄屏出现空白 */
 @media (max-width: 600px) { .board-wrap .board { zoom: 1; } }
+
+/* ===== 全高左右分屏：分割线贯穿整个屏幕 ===== */
+.game-row { display: contents; }
+@media (min-width: 861px) {
+  html, body { height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  main.split { flex: 1 1 auto; min-height: 0; height: 100%; padding: 0; align-items: stretch; }
+  .pane-game {
+    overflow-x: hidden;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 0;
+    padding: 0;
+    min-height: 0;
+    overflow: auto;
+  }
+  .pane-game > header { flex: none; padding: 10px 12px 6px; }
+  .pane-game > header h1 { font-size: 22px; }
+  .pane-game > header .sub { margin-top: 2px; font-size: 13px; }
+  .game-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 12px;
+    padding: 4px 10px 4px 12px;
+    flex: none;
+  }
+  .pane-game > footer { flex: none; margin-top: auto; padding: 6px 12px 8px; }
+  .pane-game > footer p { margin: 0; }
+  .splitter {
+    align-self: stretch;
+    height: auto;
+    background: transparent;
+    border-radius: 0;
+    z-index: 3;
+  }
+  .splitter::before { width: 2px; background: #b08958; }
+  .splitter-grip { position: absolute; top: 50%; transform: translateY(-50%); }
+  .pane-think {
+    min-height: 0;
+    overflow: hidden;
+    padding: 8px 12px 8px 10px;
+    gap: 6px;
+  }
+  .pane-think[data-view="trad"] { overflow: auto; }
+
+  /* 过程展示：压缩到与棋盘同高 */
+  .pane-think[data-view="process"] .view-switch button { padding: 4px 12px; font-size: 13px; }
+  .process-card { padding: 8px 10px; display: flex; flex-direction: column; min-height: 0; }
+  .pane-think[data-view="process"] .process-card { flex: none; }
+  .process-card .infer-title { font-size: 16px; margin: 0; }
+  .process-card .teach-sub { display: none; }
+  .process-card .proc-head { align-items: center; }
+  .process-card .proc-replay { padding: 3px 8px; font-size: 12px; }
+  .process-card .proc-status { margin: 3px 0 4px; font-size: 12px; }
+  .process-card .infer-mode { margin: 0 0 6px; font-size: 12px; line-height: 1.35; padding: 3px 7px; }
+  .process-card .pstep { grid-template-columns: 22px 1fr; gap: 7px; padding: 0 0 5px; }
+  .process-card .pstep::before { left: 10px; top: 22px; }
+  .process-card .pmark { width: 22px; height: 22px; font-size: 11px; }
+  .process-card .pbody { padding: 3px 8px 4px; border-radius: 7px; }
+  .process-card .ptitle { font-size: 13px; }
+  .process-card .pbadge { font-size: 10px; padding: 0 6px; }
+  .process-card .ptext { font-size: 12px; line-height: 1.35; margin-top: 1px; }
+  .process-card .pdetail { gap: 4px; margin-top: 3px; }
+  .process-card .pchip { font-size: 11px; padding: 0 6px; }
+  .process-card .pnote { font-size: 11px; margin-top: 2px; line-height: 1.35; }
+  .process-card .pmini { gap: 2px; margin-top: 3px; }
+  .process-card .pmini i { width: 9px; height: 9px; border-radius: 2px; }
+  .process-card .proc-result { margin-top: 2px; padding: 5px 10px; border-radius: 8px; }
+  .process-card .proc-result .rk { font-size: 11px; }
+  .process-card .proc-result .rm { font-size: 18px; line-height: 1.2; }
+  .process-card .proc-result p { font-size: 12px; line-height: 1.35; margin: 2px 0 0; }
+  .process-card .proc-result .pnote { font-size: 11px; }
+}
+@media (min-width: 861px) {
+  .process-card .pbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; row-gap: 1px; }
+  .process-card .ptitle { flex: 1 0 100%; }
+  .process-card .ptext { flex: 1 1 240px; }
+  .process-card .pdetail { margin-top: 1px; }
+  .process-card .pmini { flex: 1 0 100%; }
+  .process-card .pnote { flex: 1 0 100%; }
+  .process-card .pstep { padding-bottom: 4px; }
+  .process-card .proc-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  .process-card .proc-result .rk { flex: none; }
+  .process-card .proc-result .rm { flex: none; }
+  .process-card .proc-result p { flex: 1 1 260px; margin: 0; }
+  .process-card .proc-result .pnote { flex: 1 0 100%; }
+  .pane-game .panel-left { min-width: 250px; }
+  .pane-game .panel-left button { padding: 6px 8px; }
+}
+@media (min-width: 861px) {
+  .game-row { flex-wrap: nowrap; }
+  .pane-game .panel-left { flex: 0 1 280px; min-width: 210px; }
+  .pane-think { overflow-x: hidden; }
+  .pane-think[data-view="trad"] { overflow-x: hidden; overflow-y: auto; }
+}

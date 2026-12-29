@@ -7,12 +7,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>中国象棋小 AI</h1>
-  <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
-</header>
 <main class="split" id="split">
   <div class="pane pane-game" id="pane-game">
+  <header>
+    <h1>中国象棋小 AI</h1>
+    <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
+  </header>
+  <div class="game-row">
   <aside class="panel panel-left">
     <div class="card">
       <div class="row">
@@ -72,6 +73,10 @@
     <div class="board-scaler" id="board-scaler"><div id="board" class="board" aria-label="象棋棋盘"></div></div>
   </section>
   </div>
+  <footer>
+    <p>说明：模型是模仿手写评估训练的小网络，棋力有限。未实现长将、长捉判负；同一局面第三次出现按和棋处理。</p>
+  </footer>
+  </div>
   <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右区域宽度，双击恢复默认" tabindex="0" title="拖动调整宽度，双击恢复默认"><span class="splitter-grip"></span></div>
   <aside class="pane pane-think panel-right" id="infer-panel">
     <div class="view-switch" role="tablist" aria-label="右侧展示方式">
@@ -109,9 +114,6 @@
     </div>
   </aside>
 </main>
-<footer>
-  <p>说明：模型是模仿手写评估训练的小网络，棋力有限。未实现长将、长捉判负；同一局面第三次出现按和棋处理。</p>
-</footer>
 <pre id="autotest-result" hidden></pre>
 
 <script src="model-data.js"></script>

@@ -1096,8 +1096,12 @@
   const SPLIT_DEFAULT = 60;
   let splitPct = SPLIT_DEFAULT;
 
+  function splitPad() {
+    const cs = getComputedStyle(splitEl);
+    return (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  }
   function splitBounds() {
-    const total = splitEl.clientWidth - 24 - 14;
+    const total = splitEl.clientWidth - splitPad() - 14;
     const minL = Math.min(300, total * 0.45), minR = Math.min(260, total * 0.4);
     return { total, lo: (minL / total) * 100, hi: 100 - (minR / total) * 100 };
   }
@@ -1127,6 +1131,53 @@
     const scale = Math.max(0.4, Math.min(1, (avail - 8) / W));
     scaler.style.setProperty("--board-scale", scale.toFixed(4));
     scaler.dataset.scale = scale.toFixed(3);
+    fitThink();
+  }
+  // 过程展示：顶部与棋盘顶部对齐，总高度等于棋盘高度；内容过高时整体缩小以完整显示
+  function fitThink() {
+    const panel = document.getElementById("infer-panel");
+    const scaler = document.getElementById("board-scaler");
+    if (!panel || !scaler) return;
+    const card = document.getElementById("process-view");
+    panel.style.paddingTop = "";
+    if (card) { card.style.height = ""; card.style.transform = ""; card.style.width = ""; card.style.marginBottom = ""; }
+    if (window.innerWidth <= 860 || panel.dataset.view === "trad" || !card || card.hidden) return;
+    const b = scaler.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    const cs = getComputedStyle(panel);
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const shift = Math.max(0, b.top - (pr.top + padTop));
+    panel.style.paddingTop = (padTop + shift) + "px";
+    const sw = panel.querySelector(".view-switch");
+    const gap = parseFloat(cs.rowGap || cs.gap) || 0;
+    const swH = sw ? sw.getBoundingClientRect().height + gap : 0;
+    const target = b.height - swH;
+    if (target <= 0) return;
+    const baseW = card.getBoundingClientRect().width;
+    card.style.overflow = "hidden";
+    let natural = card.offsetHeight;
+    let k = 1;
+    if (natural > target + 1) {
+      k = target / natural;
+      for (let i = 0; i < 5; i++) {
+        card.style.width = (baseW / k).toFixed(2) + "px";
+        natural = card.offsetHeight;
+        const nk = Math.min(1, target / natural);
+        if (Math.abs(nk - k) < 0.003) { k = nk; break; }
+        k = nk;
+      }
+      // 最终宽度与缩放必须配套：缩放后的视觉宽度等于原来的宽度
+      card.style.width = (baseW / k).toFixed(2) + "px";
+      natural = card.offsetHeight;
+      if (natural * k > target) k = target / natural;
+      card.style.width = (baseW / k).toFixed(2) + "px";
+      card.style.transformOrigin = "0 0";
+      card.style.transform = "scale(" + k.toFixed(4) + ")";
+      // 缩放不改变布局高度，用负边距收掉多出来的布局空间
+      card.style.height = (target / k).toFixed(2) + "px";
+      card.style.marginBottom = (-((target / k) * (1 - k))).toFixed(2) + "px";
+    }
+    card.dataset.fit = k.toFixed(3);
   }
   function setupSplit() {
     if (!splitEl || !splitterEl) return;
@@ -1138,8 +1189,8 @@
     let dragging = false;
     const pctFromX = (x) => {
       const r = splitEl.getBoundingClientRect();
-      const left0 = r.left + 12;
-      const total = splitEl.clientWidth - 24 - 14;
+      const left0 = r.left + splitPad() / 2;
+      const total = splitEl.clientWidth - splitPad() - 14;
       return ((x - left0) / total) * 100;
     };
     splitterEl.addEventListener("pointerdown", (e) => {
@@ -1380,6 +1431,7 @@
     const d = ctx.decision;
     const chosen = d && (d.played || d.chosen);
     feed.dataset.chosen = chosen ? X.moveToStr(chosen) : "";
+    if (typeof fitThink === "function") requestAnimationFrame(fitThink);
     if (statusEl2) {
       let label, running;
       if (animating) { label = "思考中 · 第 " + Math.min(shown, 6) + " / 6 步：" + PROC_NAMES[Math.min(shown, 6) - 1]; running = true; }
