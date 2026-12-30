@@ -1668,10 +1668,10 @@
   const cloud = { status: "loading", pending: [], syncing: false, lastError: "" };
 
   function cloudStatusText() {
-    if (cloud.status === "loading") return "Cloudflare：正在读取记录…";
-    if (cloud.status === "saving") return "Cloudflare：正在保存…";
-    if (cloud.status === "ok") return cloud.pending.length ? ("Cloudflare：已连接，" + cloud.pending.length + " 局待上传") : "Cloudflare：已连接，记录保存在云端";
-    return "Cloudflare：暂时无法连接，记录先保存在本浏览器" + (cloud.pending.length ? "（" + cloud.pending.length + " 局待上传）" : "");
+    if (cloud.status === "loading") return "Cloudflare：读取中…";
+    if (cloud.status === "saving") return "Cloudflare：保存中…";
+    if (cloud.status === "ok") return cloud.pending.length ? ("Cloudflare：已连接，" + cloud.pending.length + " 局待上传") : "Cloudflare：已连接";
+    return "Cloudflare：离线，暂存本浏览器" + (cloud.pending.length ? "（" + cloud.pending.length + " 局待上传）" : "");
   }
   function renderCloudStatus() {
     const el = document.getElementById("cloud-status");

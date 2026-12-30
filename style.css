@@ -629,6 +629,10 @@ body.splitting .board { pointer-events: none; }
   .pane-game > header h1 { font-size: 20px; }
   .pane-game > header .sub { font-size: 12px; }
   .match-history { max-height: 26vh; }
+  /* 模型VS函数：记录里多了版本和导出按钮，缩小记录列表高度，左侧保持不出现滚动条 */
+  body[data-mode="mvsf"] .match-history { max-height: 15vh; }
+  body[data-mode="mvsf"] .match-card .match-note { margin: 2px 0 4px; }
+  body[data-mode="mvsf"] .panel-left .card { margin-bottom: 6px; }
   body[data-mode="mvsf"] .pane-think { overflow: hidden; }
 }
 
