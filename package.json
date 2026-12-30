@@ -1,0 +1,7 @@
+{
+  "name": "xiangqi-ai",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/sync-public.mjs"
+  }
+}

@@ -56,19 +56,22 @@ The neural network has one hidden layer of 64 units. It imitates the hand-writte
 
 ## Deployment
 
-The site and the match records are both served by the Worker `xiangqi-records`. The configuration is `cloudflare-records/wrangler.jsonc`:
+The site and the match records are both served by the Worker `xiangqi-records`.
 
 - Worker code: `cloudflare-records/worker.js`
 - Static files: `cloudflare-records/public/`
 - KV binding: `RECORDS`, namespace `xiangqi-match-records`
+- `wrangler.jsonc` at the repository root is used when deploying from the repository root
+- `cloudflare-records/wrangler.jsonc` is used when deploying manually from that directory
 
-This Worker is connected to the GitHub repository `kayingai/xiangqi-ai`. A push to `main` deploys it on Cloudflare.
+This Worker is connected to the GitHub repository `kayingai/xiangqi-ai`. On a push to `main`, Cloudflare runs `pnpm run build` at the repository root, then `npx wrangler deploy`.
 
-The site files at the repository root currently match the copy in `cloudflare-records/public/`. After changing the site, copy `index.html`, `app.js`, `engine.js`, `xiangqi.js`, `i18n.js`, `style.css`, `model-data.js`, and `model.json` from the root into `cloudflare-records/public/`, then push `main`. The two copies are not synced automatically.
+`pnpm run build` copies the site files from the repository root into `cloudflare-records/public/`, so site changes only need to be made in the root files.
 
-You can also deploy manually from `cloudflare-records/`:
+You can also deploy manually from the repository root:
 
 ```bash
+pnpm run build
 npx wrangler deploy
 ```
 

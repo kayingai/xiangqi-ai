@@ -1,0 +1,21 @@
+{
+  "name": "xiangqi-records",
+  "main": "cloudflare-records/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "kv_namespaces": [
+    {
+      "binding": "RECORDS",
+      "id": "2026194dbc744dbd9205a2d7363c0829"
+    }
+  ],
+  "assets": {
+    "directory": "./cloudflare-records/public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/records",
+      "/records/*",
+      "/health"
+    ]
+  }
+}

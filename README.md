@@ -56,19 +56,22 @@
 
 ## 部署
 
-网站和对战记录都由 Worker `xiangqi-records` 提供。配置在 `cloudflare-records/wrangler.jsonc`：
+网站和对战记录都由 Worker `xiangqi-records` 提供。
 
 - Worker 代码：`cloudflare-records/worker.js`
 - 静态文件：`cloudflare-records/public/`
 - KV 绑定：`RECORDS`，命名空间 `xiangqi-match-records`
+- 仓库根目录的 `wrangler.jsonc` 供从仓库根目录部署使用
+- `cloudflare-records/wrangler.jsonc` 供在该目录里手动部署使用
 
-这个 Worker 已经连接到 GitHub 仓库 `kayingai/xiangqi-ai`。之后推送到 `main`，Cloudflare 会直接部署。
+这个 Worker 已经连接到 GitHub 仓库 `kayingai/xiangqi-ai`。推送到 `main` 时，Cloudflare 会在仓库根目录执行 `pnpm run build`，再执行 `npx wrangler deploy`。
 
-仓库根目录的页面文件，和 `cloudflare-records/public/` 里的副本目前一致。修改网站后，需要把根目录的 `index.html`、`app.js`、`engine.js`、`xiangqi.js`、`i18n.js`、`style.css`、`model-data.js`、`model.json` 同步到 `cloudflare-records/public/`，再推送 `main`。这两处不会自动互相同步。
+`pnpm run build` 会把根目录的页面文件复制到 `cloudflare-records/public/`，所以改网站时改根目录的文件即可。
 
-也可以在 `cloudflare-records/` 目录手动部署：
+也可以在仓库根目录手动部署：
 
 ```bash
+pnpm run build
 npx wrangler deploy
 ```
 
