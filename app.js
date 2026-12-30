@@ -30,6 +30,7 @@
     gameId: 0,
     pendingAi: null,   // AI 已决定但尚未落子（等待右侧步骤播放完）
     presenting: false,
+    mode: "hvsn",      // hvsn 真人VS模型 | hvsf 真人VS函数 | mvsf 模型VS函数
   };
 
   let neural = null;
@@ -70,6 +71,9 @@
     if (state.engine === "neural" && neural) return neural.score(pos);
     return E.heuristicEval(pos);
   }
+
+  // 模型VS函数模式下，棋盘显示的是对战或回放的局面
+  function viewPos() { return state.mode === "mvsf" ? matchDisplay() : null; }
 
   // ---------- 坐标 ----------
   function xy(r, c) {
@@ -160,8 +164,10 @@
       boardEl.appendChild(el);
     }
 
-    const b = state.pos.board;
-    const checkSide = !state.over && state.pos.inCheck() ? state.pos.side : 0;
+    const vp = viewPos();
+    const b = vp ? vp.board : state.pos.board;
+    const lastMv = vp ? vp.lastMove : state.lastMove;
+    const checkSide = vp ? (vp.inCheck ? vp.side : 0) : (!state.over && state.pos.inCheck() ? state.pos.side : 0);
     const checkedKing = checkSide ? state.pos.findKing(checkSide) : null;
     for (let r = 0; r < 10; r++) {
       for (let c = 0; c < 9; c++) {
@@ -174,14 +180,14 @@
         el.dataset.r = r; el.dataset.c = c;
         const [x, y] = xy(r, c);
         el.style.left = x + "px"; el.style.top = y + "px";
-        if (state.selected && state.selected[0] === r && state.selected[1] === c) el.classList.add("selected");
-        if (state.lastMove && ((state.lastMove[0] === r && state.lastMove[1] === c) || (state.lastMove[2] === r && state.lastMove[3] === c)))
+        if (!vp && state.selected && state.selected[0] === r && state.selected[1] === c) el.classList.add("selected");
+        if (lastMv && ((lastMv[0] === r && lastMv[1] === c) || (lastMv[2] === r && lastMv[3] === c)))
           el.classList.add("last");
         if (checkedKing && checkedKing[0] === r && checkedKing[1] === c) el.classList.add("incheck");
         boardEl.appendChild(el);
       }
     }
-    if (state.hintMove) {
+    if (state.hintMove && !vp) {
       for (const [r, c] of [[state.hintMove[0], state.hintMove[1]], [state.hintMove[2], state.hintMove[3]]]) {
         const el = document.createElement("div");
         el.className = "ring";
@@ -191,7 +197,7 @@
         boardEl.appendChild(el);
       }
     }
-    if (state.selected) {
+    if (state.selected && !vp) {
       for (const mv of state.legal) {
         if (mv[0] !== state.selected[0] || mv[1] !== state.selected[1]) continue;
         const target = b[mv[2]][mv[3]];
@@ -854,15 +860,18 @@
 
   function updateStatus() {
     let s;
-    if (state.over) s = state.resultText;
+    if (state.mode === "mvsf") s = matchStatusText();
+    else if (state.over) s = state.resultText;
     else if (state.thinking) s = "AI 思考中…";
     else if (state.presenting) s = "AI 正在展示思考过程，随后落子…";
     else {
       const turn = state.pos.side;
-      s = "轮到" + sideName(turn) + (turn === state.human ? "（你）" : "（AI）");
+      s = "轮到" + sideName(turn) + (turn === state.human ? "（你）" : (state.mode === "hvsf" ? "（函数）" : "（模型）"));
       if (state.pos.inCheck(turn)) s += "，" + sideName(turn) + "被将军！";
     }
     statusEl.textContent = s;
+    const opp = document.getElementById("opponent-label");
+    if (opp) opp.textContent = state.mode === "hvsf" ? "手写评估函数" : (state.mode === "mvsf" ? "模型与函数互相对弈" : "神经网络模型");
     modelEl.textContent = state.engine === "neural"
       ? (neural ? (neuralInfo.startsWith("已加载") ? neuralInfo : "已加载（隐藏层 " + neural.hidden + "）") : neuralInfo)
       : "当前使用手写评估（对照）";
@@ -884,7 +893,7 @@
     if (over) {
       state.over = true;
       if (result === 0) state.resultText = "和棋。";
-      else state.resultText = (result === state.human ? "你赢了！" : "AI 获胜。") +
+      else state.resultText = (result === state.human ? "你赢了！" : (state.mode === "hvsf" ? "函数获胜。" : "模型获胜。")) +
         "（" + sideName(-state.pos.side) + "胜，" + sideName(state.pos.side) + "无子可走）";
       return true;
     }
@@ -990,6 +999,7 @@
   function squareName(r, c) { return String.fromCharCode(97 + c) + (9 - r); }
 
   function onSquare(r, c) {
+    if (state.mode === "mvsf") { setFeedback("模型VS函数由双方自动对弈，请用右侧的回放按钮查看过程。"); return; }
     if (state.over) { setFeedback("对局已结束，请点击“新对局”。"); return; }
     if (state.thinking) { setFeedback("AI 正在思考，请稍候。"); return; }
     if (state.presenting) { setFeedback("AI 正在展示思考过程，随后落子，请稍候。"); return; }
@@ -1128,18 +1138,12 @@
     document.getElementById("side-red").classList.toggle("active", state.human === RED);
     document.getElementById("side-black").classList.toggle("active", state.human === BLACK);
     for (const d of [2, 3, 4]) document.getElementById("depth-" + d).classList.toggle("active", state.depth === d);
-    document.getElementById("engine-neural").classList.toggle("active", state.engine === "neural");
-    document.getElementById("engine-heuristic").classList.toggle("active", state.engine === "heuristic");
   }
 
   document.getElementById("side-red").onclick = () => { state.human = RED; syncButtons(); newGame(); };
   document.getElementById("side-black").onclick = () => { state.human = BLACK; syncButtons(); newGame(); };
   for (const d of [2, 3, 4]) document.getElementById("depth-" + d).onclick = () => { state.depth = d; syncButtons(); setFeedback("搜索深度已设为 " + d + "。", true); renderInference(); };
-  document.getElementById("engine-neural").onclick = () => {
-    if (!neural) { setFeedback("模型未加载，无法使用神经网络。"); return; }
-    state.engine = "neural"; syncButtons(); updateStatus(); setFeedback("AI 改用神经网络评估。", true);
-  };
-  document.getElementById("engine-heuristic").onclick = () => { state.engine = "heuristic"; syncButtons(); updateStatus(); setFeedback("AI 改用手写评估。", true); };
+  // 对手由对战模式决定：真人VS模型用神经网络，真人VS函数用手写评估函数
   document.getElementById("new-game").onclick = newGame;
   document.getElementById("undo").onclick = undo;
   document.getElementById("hint").onclick = hint;
@@ -1573,11 +1577,462 @@
     }
   }
 
+
+  // ---------- 对战模式、模型VS函数、记录与回放 ----------
+  const MATCH_KEY = "xiangqi-match-records";
+  const MODE_KEY = "xiangqi-mode";
+  const NEXT_RED_KEY = "xiangqi-match-next-neural-red";
+  const AUTO_MS = 30 * 60 * 1000;          // 30 分钟内没有手动发起，就自动开始一局
+  const MATCH_DEPTH = 3;
+  const MATCH_MOVE_DELAY = 350;            // 每步之间留出时间，页面保持可响应
+  const MATCH_MAX_PLY = 240;
+
+  const match = {
+    running: false,
+    pos: new X.Position(),
+    moves: [],          // {mv, text, side, by}
+    neuralRed: true,
+    trigger: "manual",
+    startedAt: 0,
+    over: false,
+    result: null,       // "neural" | "function" | "draw"
+    reason: "",
+    timer: null,
+    seq: 0,
+    records: [],
+    view: null,         // 正在回放的记录
+    ply: 0,
+    playTimer: null,
+    autoDeadline: 0,
+    autoTimer: null,
+    nextNeuralRed: true,
+  };
+
+  function loadRecords() {
+    try {
+      const raw = localStorage.getItem(MATCH_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      match.records = Array.isArray(arr) ? arr : [];
+    } catch (e) { match.records = []; }
+    try {
+      const v = localStorage.getItem(NEXT_RED_KEY);
+      if (v === "0") match.nextNeuralRed = false;
+    } catch (e) {}
+  }
+  function saveRecords() {
+    try { localStorage.setItem(MATCH_KEY, JSON.stringify(match.records.slice(0, 60))); } catch (e) {}
+  }
+
+  function engineOfSide(side, neuralRed) {
+    const red = side === RED;
+    return red === neuralRed ? "neural" : "function";
+  }
+  function engineLabel(kind) { return kind === "neural" ? "模型" : "函数"; }
+
+  function matchDisplay() {
+    // 回放优先；否则显示正在进行或最近一局的实时局面
+    if (match.view && !(match.running && match.followLive)) {
+      const rec = match.view;
+      const pos = new X.Position();
+      let last = null;
+      for (let i = 0; i < match.ply && i < rec.moves.length; i++) {
+        const mv = X.strToMove(rec.moves[i]);
+        if (!mv) break;
+        last = mv;
+        pos.make(mv);
+      }
+      return { board: pos.board, side: pos.side, lastMove: last, inCheck: pos.inCheck() };
+    }
+    const last = match.moves.length ? match.moves[match.moves.length - 1].mv : null;
+    return { board: match.pos.board, side: match.pos.side, lastMove: last, inCheck: !match.over && match.moves.length >= 0 && match.pos.inCheck() };
+  }
+
+  function matchStatusText() {
+    if (match.running) {
+      const side = match.pos.side;
+      return "模型VS函数进行中：第 " + (match.moves.length + 1) + " 手，轮到" + sideName(side) + "（" + engineLabel(engineOfSide(side, match.neuralRed)) + "）";
+    }
+    if (match.view) {
+      return "回放：" + resultLabel(match.view) + "，第 " + match.ply + " / " + match.view.moves.length + " 手";
+    }
+    if (match.over) return "本局结束：" + liveResultLabel();
+    return "模型VS函数：点击“开始对战”发起一局";
+  }
+
+  function resultLabel(rec) {
+    if (rec.result === "draw") return "和棋";
+    const winnerSide = rec.result === "neural" ? (rec.neuralRed ? "红方" : "黑方") : (rec.neuralRed ? "黑方" : "红方");
+    return (rec.result === "neural" ? "模型胜" : "函数胜") + "（" + winnerSide + "）";
+  }
+  function liveResultLabel() {
+    return resultLabel({ result: match.result, neuralRed: match.neuralRed });
+  }
+
+  function fmtTime(ts) {
+    const d = new Date(ts);
+    const p = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function resetAutoTimer() {
+    match.autoDeadline = Date.now() + AUTO_MS;
+    if (match.autoTimer) clearTimeout(match.autoTimer);
+    match.autoTimer = setTimeout(onAutoDue, AUTO_MS);
+    updateCountdown();
+  }
+  function onAutoDue() {
+    if (match.running) {
+      // 正在对局：等本局结束后再自动开始
+      match.autoPending = true;
+      return;
+    }
+    const humanBusy = state.mode !== "mvsf" && state.records.length > 0 && !state.over;
+    if (!humanBusy && state.mode !== "mvsf") applyMode("mvsf", false);
+    startMatch("auto");
+  }
+  function updateCountdown() {
+    const el = document.getElementById("auto-countdown");
+    if (!el) return;
+    const left = Math.max(0, match.autoDeadline - Date.now());
+    const m = Math.floor(left / 60000), sec = Math.floor((left % 60000) / 1000);
+    el.textContent = (match.running ? "本局进行中，" : "") + "距下次自动开局 " + m + " 分 " + String(sec).padStart(2, "0") + " 秒";
+    el.dataset.deadline = String(match.autoDeadline);
+    el.dataset.autoMs = String(AUTO_MS);
+  }
+
+  function startMatch(trigger) {
+    if (match.running) return;
+    if (trigger === "manual") resetAutoTimer();
+    match.seq++;
+    match.running = true;
+    match.over = false;
+    match.result = null;
+    match.reason = "";
+    match.pos = new X.Position();
+    match.moves = [];
+    match.neuralRed = match.nextNeuralRed;
+    match.nextNeuralRed = !match.nextNeuralRed;
+    try { localStorage.setItem(NEXT_RED_KEY, match.nextNeuralRed ? "1" : "0"); } catch (e) {}
+    match.trigger = trigger;
+    match.startedAt = Date.now();
+    match.view = null;
+    match.followLive = true;
+    match.ply = 0;
+    stopReplayPlay();
+    const sb = document.getElementById("match-start");
+    const st = document.getElementById("match-stop");
+    if (sb) sb.disabled = true;
+    if (st) st.disabled = false;
+    setFeedback((trigger === "auto" ? "自动发起" : "手动发起") + "模型VS函数：模型执" + (match.neuralRed ? "红" : "黑") + "，函数执" + (match.neuralRed ? "黑" : "红") + "。", true);
+    renderMatchPanel();
+    render();
+    updateStatus();
+    const seq = match.seq;
+    match.timer = setTimeout(() => matchStep(seq), 300);
+  }
+
+  function matchStep(seq) {
+    if (seq !== match.seq || !match.running) return;
+    const end = matchEndCheck();
+    if (end) { finishMatch(end[0], end[1]); return; }
+    const side = match.pos.side;
+    const kind = engineOfSide(side, match.neuralRed);
+    const fn = kind === "neural" && neural ? (p) => neural.score(p) : E.heuristicEval;
+    const hist = match.moves.map((m) => m.keyBefore);
+    const searcher = new E.Searcher(fn, MATCH_DEPTH);
+    const [mv] = searcher.choose(match.pos, MATCH_DEPTH, hist);
+    if (!mv) { finishMatch(side === RED ? BLACK : RED, "无子可走"); return; }
+    const keyBefore = match.pos.key();
+    const text = describe(match.pos, mv);
+    match.pos.make(mv);
+    match.moves.push({ mv, text, side, by: kind, keyBefore, str: X.moveToStr(mv) });
+    renderMatchPanel();
+    render();
+    updateStatus();
+    match.timer = setTimeout(() => matchStep(seq), MATCH_MOVE_DELAY);
+  }
+
+  function matchEndCheck() {
+    const [over, result] = match.pos.isGameOver();
+    if (over) return [result, "无子可走"];
+    const keys = match.moves.map((m) => m.keyBefore);
+    const k = match.pos.key();
+    if (keys.filter((x) => x === k).length >= 2) return [0, "局面重复"];
+    if (match.moves.length >= MATCH_MAX_PLY) return [0, "步数过多"];
+    return null;
+  }
+
+  function finishMatch(winnerSide, reason, stopped) {
+    match.running = false;
+    match.over = true;
+    if (match.timer) { clearTimeout(match.timer); match.timer = null; }
+    let result;
+    if (stopped) result = "stopped";
+    else if (winnerSide === 0 || winnerSide === null) result = "draw";
+    else result = engineOfSide(winnerSide, match.neuralRed);
+    match.result = result;
+    match.reason = reason || "";
+    const rec = {
+      id: String(match.startedAt) + "-" + match.seq,
+      time: match.startedAt,
+      endedAt: Date.now(),
+      trigger: match.trigger,
+      neuralRed: match.neuralRed,
+      depth: MATCH_DEPTH,
+      moves: match.moves.map((m) => m.str),
+      texts: match.moves.map((m) => m.text),
+      result,
+      reason: match.reason,
+      moveCount: match.moves.length,
+    };
+    match.records.unshift(rec);
+    saveRecords();
+    match.view = rec;
+    match.followLive = false;
+    match.ply = rec.moves.length;
+    const sb = document.getElementById("match-start");
+    const st = document.getElementById("match-stop");
+    if (sb) sb.disabled = false;
+    if (st) st.disabled = true;
+    if (stopped) setFeedback("已停止本局，已记录为未完成。", true);
+    else setFeedback("模型VS函数结束：" + resultLabel(rec) + "，共 " + rec.moveCount + " 手。", true);
+    if (match.trigger === "auto") resetAutoTimer();
+    if (match.autoPending) {
+      match.autoPending = false;
+      resetAutoTimer();
+    }
+    renderMatchPanel();
+    render();
+    updateStatus();
+  }
+
+  function stopMatch() {
+    if (!match.running) return;
+    match.seq++;
+    finishMatch(null, "手动停止", true);
+  }
+
+  function showRecord(id) {
+    const rec = match.records.find((r) => r.id === id);
+    if (!rec) return;
+    stopReplayPlay();
+    match.view = rec;
+    match.followLive = false;
+    match.ply = 0;
+    renderMatchPanel();
+    render();
+    updateStatus();
+  }
+
+  function setPly(n) {
+    if (!match.view) return;
+    match.ply = Math.max(0, Math.min(match.view.moves.length, n));
+    renderMatchPanel();
+    render();
+    updateStatus();
+  }
+  function stopReplayPlay() {
+    if (match.playTimer) { clearInterval(match.playTimer); match.playTimer = null; }
+    const b = document.getElementById("rp-play");
+    if (b) b.textContent = "▶ 播放";
+  }
+  function toggleReplayPlay() {
+    if (match.playTimer) { stopReplayPlay(); return; }
+    if (!match.view) return;
+    if (match.ply >= match.view.moves.length) match.ply = 0;
+    const b = document.getElementById("rp-play");
+    if (b) b.textContent = "❚❚ 暂停";
+    match.playTimer = setInterval(() => {
+      if (!match.view || match.ply >= match.view.moves.length) { stopReplayPlay(); return; }
+      setPly(match.ply + 1);
+    }, 800);
+  }
+
+  function renderMatchPanel() {
+    const live = document.getElementById("match-live");
+    if (live) {
+      if (match.running) live.textContent = (match.trigger === "auto" ? "自动发起" : "手动发起") + "，模型执" + (match.neuralRed ? "红" : "黑") + "，已走 " + match.moves.length + " 手";
+      else if (match.over) live.textContent = liveResultLabel() + "，共 " + match.moves.length + " 手";
+      else live.textContent = "尚未开始";
+    }
+    const hist = document.getElementById("match-history");
+    const sum = document.getElementById("match-summary");
+    if (sum) {
+      const done = match.records.filter((r) => r.result !== "stopped");
+      const nw = done.filter((r) => r.result === "neural").length;
+      const fw = done.filter((r) => r.result === "function").length;
+      const dr = done.filter((r) => r.result === "draw").length;
+      sum.textContent = match.records.length ? ("共 " + match.records.length + " 局：模型胜 " + nw + "，函数胜 " + fw + "，和棋 " + dr) : "还没有对战记录";
+    }
+    if (hist) {
+      hist.innerHTML = "";
+      match.records.forEach((rec, i) => {
+        const li = document.createElement("li");
+        li.className = "mh-item" + (match.view && match.view.id === rec.id ? " active" : "");
+        li.dataset.id = rec.id;
+        li.tabIndex = 0;
+        const res = rec.result === "stopped" ? "未完成" : resultLabel(rec);
+        li.innerHTML = '<div class="mh-top"><b>#' + (match.records.length - i) + '</b> <span>' + fmtTime(rec.time) + '</span> <span class="mh-tag">' + (rec.trigger === "auto" ? "自动" : "手动") + '</span></div>' +
+          '<div class="mh-sub">模型执' + (rec.neuralRed ? "红" : "黑") + ' · 函数执' + (rec.neuralRed ? "黑" : "红") + '</div>' +
+          '<div class="mh-res ' + rec.result + '">' + res + ' · ' + rec.moveCount + ' 手</div>';
+        li.onclick = () => showRecord(rec.id);
+        hist.appendChild(li);
+      });
+    }
+    renderMatchView();
+    updateCountdown();
+  }
+
+  function renderMatchView() {
+    const sides = document.getElementById("mv-sides");
+    const st = document.getElementById("mv-status");
+    const posEl = document.getElementById("replay-pos");
+    const list = document.getElementById("mv-moves");
+    const slider = document.getElementById("replay-slider");
+    if (!sides) return;
+    const liveShown = match.running && match.followLive;
+    const rec = liveShown ? null : match.view;
+    const neuralRed = rec ? rec.neuralRed : match.neuralRed;
+    sides.innerHTML = '<span class="mv-side red">红方：' + (neuralRed ? "神经网络模型" : "手写评估函数") + '</span><span class="mv-vs">VS</span><span class="mv-side black">黑方：' + (neuralRed ? "手写评估函数" : "神经网络模型") + '</span>';
+    if (liveShown) {
+      const last = match.moves[match.moves.length - 1];
+      st.textContent = "对局进行中（" + (match.trigger === "auto" ? "自动发起" : "手动发起") + "），已走 " + match.moves.length + " 手" + (last ? "，最近一步：" + sideName(last.side) + "（" + engineLabel(last.by) + "）" + last.text : "");
+    } else if (rec) {
+      st.textContent = fmtTime(rec.time) + " · " + (rec.trigger === "auto" ? "自动发起" : "手动发起") + " · " + (rec.result === "stopped" ? "未完成" : resultLabel(rec)) + " · " + rec.moveCount + " 手";
+    } else {
+      st.textContent = "还没有对局。点击“开始对战”发起一局。";
+    }
+    const total = liveShown ? match.moves.length : (rec ? rec.moves.length : 0);
+    const ply = liveShown ? match.moves.length : (rec ? match.ply : 0);
+    if (posEl) {
+      let txt = "第 " + ply + " / " + total + " 手";
+      if (!liveShown && rec && ply > 0) {
+        const i = ply - 1;
+        const side = i % 2 === 0 ? RED : BLACK;
+        txt += "： " + sideName(side) + "（" + engineLabel(engineOfSide(side, rec.neuralRed)) + "）" + (rec.texts && rec.texts[i] ? rec.texts[i] : rec.moves[i]);
+      }
+      if (!liveShown && rec && ply === rec.moves.length && rec.moves.length) txt += "（终局）";
+      posEl.textContent = txt;
+    }
+    if (slider) {
+      slider.max = String(total);
+      slider.value = String(ply);
+      slider.disabled = liveShown || !rec;
+    }
+    for (const id of ["rp-start", "rp-prev", "rp-next", "rp-end", "rp-play"]) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = liveShown || !rec;
+    }
+    if (list) {
+      list.innerHTML = "";
+      const moves = liveShown ? match.moves.map((m) => m.str) : (rec ? rec.moves : []);
+      const texts = liveShown ? match.moves.map((m) => m.text) : (rec ? (rec.texts || rec.moves) : []);
+      const nr = neuralRed;
+      for (let i = 0; i < moves.length; i += 2) {
+        const li = document.createElement("li");
+        li.value = i / 2 + 1;
+        for (let j = i; j < i + 2 && j < moves.length; j++) {
+          const span = document.createElement("span");
+          const side = j % 2 === 0 ? RED : BLACK;
+          span.className = "mv-mv" + (!liveShown && match.ply === j + 1 ? " current" : "") + (liveShown && j === moves.length - 1 ? " current" : "");
+          span.dataset.ply = String(j + 1);
+          span.textContent = engineLabel(engineOfSide(side, nr)) + " " + (texts[j] || moves[j]);
+          if (!liveShown) span.onclick = () => { stopReplayPlay(); setPly(j + 1); };
+          li.appendChild(span);
+        }
+        list.appendChild(li);
+      }
+      const cur = list.querySelector(".current");
+      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest" });
+      else if (liveShown) list.scrollTop = list.scrollHeight;
+    }
+  }
+
+  function applyMode(mode, fresh) {
+    if (mode !== "hvsn" && mode !== "hvsf" && mode !== "mvsf") mode = "hvsn";
+    state.mode = mode;
+    try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
+    for (const m of ["hvsn", "hvsf", "mvsf"]) {
+      const b = document.getElementById("mode-" + m);
+      if (b) { b.classList.toggle("active", m === mode); b.setAttribute("aria-selected", m === mode ? "true" : "false"); }
+    }
+    const isMatch = mode === "mvsf";
+    const card = document.querySelector(".panel-left .card:nth-of-type(2)");
+    if (card) card.hidden = isMatch;
+    const mc = document.getElementById("match-card");
+    if (mc) mc.hidden = !isMatch;
+    const mv = document.getElementById("match-view");
+    if (mv) mv.hidden = !isMatch;
+    const vs = document.querySelector(".pane-think .view-switch");
+    if (vs) vs.hidden = isMatch;
+    const pv = document.getElementById("process-view"), tv = document.getElementById("trad-view");
+    if (isMatch) { if (pv) pv.hidden = true; if (tv) tv.hidden = true; }
+    else applyViewMode();
+    document.body.dataset.mode = mode;
+    if (!isMatch) {
+      const want = mode === "hvsf" || !neural ? "heuristic" : "neural";
+      const changed = state.engine !== want;
+      state.engine = want;
+      if (fresh || changed) {
+        newGame();
+        setFeedback(mode === "hvsf" ? "真人VS函数：你的对手是手写评估函数。" : "人机对战（真人VS模型）：你的对手是神经网络模型。", true);
+      } else {
+        syncButtons(); render(); updateStatus();
+      }
+    } else {
+      cancelPendingAi();
+      state.gameId++;
+      state.thinking = false;
+      if (!match.view && !match.running && match.records.length) {
+        match.view = match.records[0];
+        match.ply = match.view.moves.length;
+      }
+      setFeedback("模型VS函数：神经网络模型与手写评估函数自动对弈。", true);
+      renderMatchPanel();
+      render();
+      updateStatus();
+    }
+    syncButtons();
+    fitBoard();
+  }
+
+  function setupModes() {
+    loadRecords();
+    for (const m of ["hvsn", "hvsf", "mvsf"]) {
+      const b = document.getElementById("mode-" + m);
+      if (b) b.onclick = () => applyMode(m, true);
+    }
+    const sb = document.getElementById("match-start");
+    if (sb) sb.onclick = () => startMatch("manual");
+    const st = document.getElementById("match-stop");
+    if (st) st.onclick = stopMatch;
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    on("rp-start", () => { stopReplayPlay(); setPly(0); });
+    on("rp-prev", () => { stopReplayPlay(); setPly(match.ply - 1); });
+    on("rp-next", () => { stopReplayPlay(); setPly(match.ply + 1); });
+    on("rp-end", () => { stopReplayPlay(); if (match.view) setPly(match.view.moves.length); });
+    on("rp-play", toggleReplayPlay);
+    const slider = document.getElementById("replay-slider");
+    if (slider) slider.oninput = () => { stopReplayPlay(); setPly(Number(slider.value)); };
+    resetAutoTimer();
+    setInterval(updateCountdown, 1000);
+    let saved = "hvsn";
+    try { saved = localStorage.getItem(MODE_KEY) || "hvsn"; } catch (e) {}
+    applyMode(saved, false);
+    window.XiangqiMatch = {
+      AUTO_MS,
+      state: match,
+      start: startMatch,
+      deadline: () => match.autoDeadline,
+    };
+  }
+
   setupSplit();
   setupViewSwitch();
   loadModel();
   syncButtons();
   newGame();
+  setupModes();
 
   // 供自动测试读取
   window.XiangqiApp = {

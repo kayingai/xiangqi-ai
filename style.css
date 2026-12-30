@@ -583,3 +583,53 @@ body.splitting .board { pointer-events: none; }
 .proc-result.hold { visibility: hidden; }
 /* 还没轮到的步骤：保留占位，内容暂不显示，轮到时再出现 */
 .pstep.waiting .pbody > :not(.ptitle) { visibility: hidden; }
+
+/* ===== 模式、语言、模型VS函数 ===== */
+.head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.head-row h1 { flex: 1 1 auto; text-align: left; }
+.lang-switch { display: inline-flex; gap: 3px; background: #efe4d0; border-radius: 8px; padding: 2px; flex: none; }
+.lang-switch button { border: 0; background: transparent; padding: 3px 8px; font-size: 12px; border-radius: 6px; }
+.lang-switch button.active { background: #fffdf8; color: #8d4b16; font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.mode-switch { display: flex; gap: 4px; margin-top: 6px; background: #efe4d0; border-radius: 9px; padding: 3px; }
+.mode-switch button { flex: 1 1 0; border: 0; background: transparent; padding: 5px 6px; font-size: 13px; border-radius: 7px; white-space: nowrap; }
+.mode-switch button.active { background: #8d4b16; color: #fff; font-weight: 700; }
+.match-note { font-size: 12px; line-height: 1.45; color: #5d4c3a; margin: 4px 0 6px; }
+.match-note.small { font-size: 11px; color: #7a6750; }
+.match-card .row .label { min-width: 56px; }
+.match-summary { font-size: 12px; margin-bottom: 4px; color: #3d5a2a; }
+.match-history { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.mh-item { border: 1px solid #eadcc4; border-radius: 7px; padding: 4px 7px; font-size: 12px; cursor: pointer; background: #fffefb; }
+.mh-item:hover { background: #fbf3e4; }
+.mh-item.active { border-color: #8d4b16; box-shadow: 0 0 0 1px #8d4b16 inset; }
+.mh-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mh-tag { font-size: 11px; background: #efe4d0; border-radius: 999px; padding: 0 6px; }
+.mh-sub { color: #6d5a45; }
+.mh-res { font-weight: 700; }
+.mh-res.neural { color: #0d47a1; }
+.mh-res.function { color: #b00020; }
+.mh-res.draw { color: #5d4c3a; }
+.match-view { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: hidden; }
+.match-view .infer-title { margin: 0; font-size: 17px; }
+.mv-sides { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+.mv-side { border-radius: 6px; padding: 2px 8px; border: 1.5px solid currentColor; font-weight: 700; }
+.mv-side.red { color: #c62828; }
+.mv-side.black { color: #1f1f1f; }
+.mv-vs { font-weight: 800; color: #8d4b16; }
+.mv-status { font-size: 13px; background: #eef6e6; border-radius: 6px; padding: 5px 8px; margin-bottom: 6px; line-height: 1.45; }
+.replay-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+.replay-bar button { padding: 5px 9px; font-size: 13px; }
+.replay-pos { font-size: 13px; margin: 6px 0 2px; font-weight: 700; }
+#replay-slider { width: 100%; margin: 2px 0 4px; }
+.mv-moves { margin: 0; padding: 0 0 0 28px; overflow: auto; flex: 1 1 auto; min-height: 60px; font-size: 13px; }
+.mv-moves li { padding: 1px 0; }
+.mv-mv { display: inline-block; min-width: 46%; padding: 1px 5px; border-radius: 4px; cursor: pointer; }
+.mv-mv.current { background: #ffe0b2; font-weight: 700; }
+@media (min-width: 861px) {
+  .pane-game > header { padding: 6px 12px 4px; }
+  .pane-game > header h1 { font-size: 20px; }
+  .pane-game > header .sub { font-size: 12px; }
+  .match-history { max-height: 26vh; }
+  body[data-mode="mvsf"] .pane-think { overflow: hidden; }
+}
+
+[hidden] { display: none !important; }

@@ -10,8 +10,20 @@
 <main class="split" id="split">
   <div class="pane pane-game" id="pane-game">
   <header>
-    <h1>中国象棋小 AI</h1>
+    <div class="head-row">
+      <h1>中国象棋小 AI</h1>
+      <div class="lang-switch" id="lang-switch" role="group" aria-label="语言">
+        <button type="button" data-lang="zh-CN" class="active">简体中文</button>
+        <button type="button" data-lang="zh-TW">繁體中文</button>
+        <button type="button" data-lang="en">English</button>
+      </div>
+    </div>
     <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
+    <div class="mode-switch" id="mode-switch" role="tablist" aria-label="对战模式">
+      <button type="button" id="mode-hvsn" class="active" role="tab" aria-selected="true">人机对战（真人VS模型）</button>
+      <button type="button" id="mode-hvsf" role="tab" aria-selected="false">真人VS函数</button>
+      <button type="button" id="mode-mvsf" role="tab" aria-selected="false">模型VS函数</button>
+    </div>
   </header>
   <div class="game-row">
   <aside class="panel panel-left">
@@ -42,10 +54,9 @@
         <button id="depth-3" class="active" type="button">普通（深度 3）</button>
         <button id="depth-4" type="button">较难（深度 4）</button>
       </div>
-      <div class="label">AI 评估方式</div>
-      <div class="btns">
-        <button id="engine-neural" class="active" type="button">神经网络</button>
-        <button id="engine-heuristic" type="button">手写评估（对照）</button>
+      <div class="row">
+        <span class="label">对手</span>
+        <span id="opponent-label">神经网络模型</span>
       </div>
       <div class="btns">
         <button id="new-game" type="button" class="primary">新对局</button>
@@ -53,6 +64,21 @@
         <button id="hint" type="button">提示一步</button>
         <button id="flip" type="button">翻转棋盘</button>
       </div>
+    </div>
+
+    <div class="card match-card" id="match-card" hidden>
+      <div class="label">模型VS函数</div>
+      <p class="match-note" id="match-note">神经网络模型与手写评估函数自动对弈，双方轮流执红。可以手动发起；页面打开期间，30 分钟内没有手动发起，就自动开始一局。</p>
+      <div class="btns">
+        <button id="match-start" type="button" class="primary">开始对战</button>
+        <button id="match-stop" type="button" disabled>停止本局</button>
+      </div>
+      <div class="row"><span class="label">自动开局</span><span id="auto-countdown">--:--</span></div>
+      <div class="row"><span class="label">本局</span><span id="match-live">尚未开始</span></div>
+      <p class="match-note small">说明：自动开局的计时只在本页面打开时运行，关闭页面后不会继续计时。对战记录保存在当前浏览器中。</p>
+      <div class="label">对战记录</div>
+      <div class="match-summary" id="match-summary"></div>
+      <ol class="match-history" id="match-history"></ol>
     </div>
 
   </aside>
@@ -66,6 +92,28 @@
   </div>
   <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右区域宽度，双击恢复默认" tabindex="0" title="拖动调整宽度，双击恢复默认"><span class="splitter-grip"></span></div>
   <aside class="pane pane-think panel-right" id="infer-panel">
+    <div class="card match-view" id="match-view" hidden>
+      <div class="proc-head">
+        <div>
+          <h2 class="infer-title">模型VS函数：对战过程</h2>
+          <p class="teach-sub">神经网络模型与手写评估函数的对局过程和单步回放。</p>
+        </div>
+      </div>
+      <div class="mv-sides" id="mv-sides"></div>
+      <div class="mv-status" id="mv-status"></div>
+      <div class="replay-bar" id="replay-bar">
+        <button type="button" id="rp-start" title="回到开局">⏮ 开局</button>
+        <button type="button" id="rp-prev">◀ 上一步</button>
+        <button type="button" id="rp-next">下一步 ▶</button>
+        <button type="button" id="rp-end" title="跳到终局">终局 ⏭</button>
+        <button type="button" id="rp-play">▶ 播放</button>
+      </div>
+      <div class="replay-pos" id="replay-pos"></div>
+      <input type="range" id="replay-slider" min="0" max="0" value="0" aria-label="回放进度">
+      <div class="label">着法</div>
+      <ol class="mv-moves" id="mv-moves"></ol>
+      <p class="match-note small">点击左侧对战记录中的任意一局，即可在这里单步回放。</p>
+    </div>
     <div class="view-switch" role="tablist" aria-label="右侧展示方式">
       <button type="button" id="view-process" class="active" role="tab" aria-selected="true">过程展示</button>
       <button type="button" id="view-trad" role="tab" aria-selected="false">传统界面</button>
@@ -106,6 +154,7 @@
 <script src="model-data.js"></script>
 <script src="xiangqi.js"></script>
 <script src="engine.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
