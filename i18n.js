@@ -468,7 +468,7 @@
     "层之后的结果，和第 4 步只看": "plies, unlike step 4 which only scores",
     "的分数不是一回事.": ".",
     "的分数不是一回事。": ".",
-    "第": "Move",
+    "第": "Step",
     "如果现在由 AI 来走, 它会怎样一步步选出行动.": "if the AI moved now, how it would choose an action step by step.",
     "现在轮到你走.": "It is your turn.",
     "走棋之前": "",
@@ -516,6 +516,8 @@
     "所有": "all ",
     "的贡献之和": " units' contributions summed ",
     "的贡献相加": " units' contributions summed ",
+    "神经网络模型与手写评估函数": "Neural-network model and hand-written function",
+    "模型未加载，红黑双方都用手写评估": "Model not loaded; both sides use the hand-written evaluation",
   };
 
   const enKeys = Object.keys(EN).sort((a, b) => b.length - a.length);

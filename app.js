@@ -872,7 +872,8 @@
     statusEl.textContent = s;
     const opp = document.getElementById("opponent-label");
     if (opp) opp.textContent = state.mode === "hvsf" ? "手写评估函数" : (state.mode === "mvsf" ? "模型与函数互相对弈" : "神经网络模型");
-    modelEl.textContent = state.engine === "neural"
+    if (state.mode === "mvsf") modelEl.textContent = neural ? "神经网络模型与手写评估函数" : "模型未加载，红黑双方都用手写评估";
+    else modelEl.textContent = state.engine === "neural"
       ? (neural ? (neuralInfo.startsWith("已加载") ? neuralInfo : "已加载（隐藏层 " + neural.hidden + "）") : neuralInfo)
       : "当前使用手写评估（对照）";
     renderInference();
