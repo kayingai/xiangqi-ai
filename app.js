@@ -1585,7 +1585,8 @@
 
   // ---------- 对战模式、模型VS函数、记录与回放 ----------
   const MATCH_KEY = "xiangqi-match-records";
-  const MODE_KEY = "xiangqi-mode";
+  // 旧版本记住的对战模式。现在每次打开页面都默认「模型VS函数」，不再使用这个值。
+  const LEGACY_MODE_KEY = "xiangqi-mode";
   const NEXT_RED_KEY = "xiangqi-match-next-neural-red";
   const AUTO_MS = 30 * 60 * 1000;          // 30 分钟内没有手动发起，就自动开始一局
   const MATCH_DEPTH = 3;
@@ -2184,9 +2185,8 @@
   }
 
   function applyMode(mode, fresh) {
-    if (mode !== "hvsn" && mode !== "hvsf" && mode !== "mvsf") mode = "hvsn";
+    if (mode !== "hvsn" && mode !== "hvsf" && mode !== "mvsf") mode = "mvsf";
     state.mode = mode;
-    try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
     for (const m of ["hvsn", "hvsf", "mvsf"]) {
       const b = document.getElementById("mode-" + m);
       if (b) { b.classList.toggle("active", m === mode); b.setAttribute("aria-selected", m === mode ? "true" : "false"); }
@@ -2259,9 +2259,8 @@
     syncCloud();
     // 页面重新可见时再同步一次，便于看到其他浏览器保存的记录
     document.addEventListener("visibilitychange", () => { if (!document.hidden) syncCloud(); });
-    let saved = "hvsn";
-    try { saved = localStorage.getItem(MODE_KEY) || "hvsn"; } catch (e) {}
-    applyMode(saved, false);
+    try { localStorage.removeItem(LEGACY_MODE_KEY); } catch (e) {}
+    applyMode("mvsf", false);
     window.XiangqiMatch = {
       AUTO_MS,
       state: match,

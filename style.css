@@ -590,9 +590,13 @@ body.splitting .board { pointer-events: none; }
 .lang-switch { display: inline-flex; gap: 3px; background: #efe4d0; border-radius: 8px; padding: 2px; flex: none; }
 .lang-switch button { border: 0; background: transparent; padding: 3px 8px; font-size: 12px; border-radius: 6px; }
 .lang-switch button.active { background: #fffdf8; color: #8d4b16; font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
-.mode-switch { display: flex; gap: 4px; margin-top: 6px; background: #efe4d0; border-radius: 9px; padding: 3px; }
-.mode-switch button { flex: 1 1 0; border: 0; background: transparent; padding: 5px 6px; font-size: 13px; border-radius: 7px; white-space: nowrap; }
-.mode-switch button.active { background: #8d4b16; color: #fff; font-weight: 700; }
+.mode-switch { display: flex; gap: 6px; margin-top: 6px; background: #f1e6d2; border: 1px solid #a98455; border-radius: 9px; padding: 2px; }
+.mode-switch button { flex: 1 1 0; border: 1px solid #b9976b; background: #fffdf8; color: #3f3022; font-weight: 600; padding: 4px 6px; font-size: 13px; border-radius: 7px; white-space: nowrap; }
+.mode-switch button:hover:not(.active) { background: #fdeecd; border-color: #8d4b16; color: #6e360c; }
+.mode-switch button.active { background: #7a3c0e; color: #fff; border-color: #5e2d09; font-weight: 700; box-shadow: 0 0 0 1px #7a3c0e; }
+.mode-switch button.active:hover { background: #6b330b; }
+.mode-switch button.active::before { content: "✓"; content: "✓" / ""; margin-right: 6px; font-weight: 700; }
+.mode-switch button:focus-visible { outline: 2px solid #0d47a1; outline-offset: 1px; }
 .match-note { font-size: 12px; line-height: 1.45; color: #5d4c3a; margin: 4px 0 6px; }
 .match-note.small { font-size: 11px; color: #7a6750; }
 .match-card .row .label { min-width: 56px; }
