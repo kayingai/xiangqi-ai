@@ -280,7 +280,12 @@
     return val;
   };
 
-  const api = { MATE, N_FEATURES, encode, NeuralEval, heuristicEval, Searcher, moveOrderKey };
+  // 公式版本的依据：手写评估用到的子力价值、位置表和评估函数本身的代码。内容不变，版本就不变。
+  function formulaSource() {
+    return JSON.stringify({ name: "heuristic-material-pst", values: VALUES, pst: PST, eval: heuristicEval.toString() });
+  }
+
+  const api = { MATE, N_FEATURES, encode, NeuralEval, heuristicEval, Searcher, moveOrderKey, formulaSource };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.XiangqiEngine = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

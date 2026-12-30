@@ -1,0 +1,9 @@
+{
+  "name": "xiangqi-records",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "kv_namespaces": [
+    { "binding": "RECORDS", "id": "2026194dbc744dbd9205a2d7363c0829" }
+  ]
+}

@@ -35,12 +35,14 @@
 
   let neural = null;
   let neuralInfo = "";
+  let loadedModel = null;   // 实际加载的模型权重，用于计算模型版本
 
   // ---------- 模型加载 ----------
   function loadModel() {
     try {
       if (window.XIANGQI_MODEL && window.XIANGQI_MODEL.W1) {
         neural = new E.NeuralEval(window.XIANGQI_MODEL);
+        loadedModel = window.XIANGQI_MODEL;
         neuralInfo = "已加载（内嵌权重，隐藏层 " + neural.hidden + "）";
         return;
       }
@@ -51,6 +53,8 @@
     if (typeof fetch === "function") {
       fetch("model.json").then((r) => r.json()).then((m) => {
         neural = new E.NeuralEval(m);
+        loadedModel = m;
+        computeVersions().then(() => { renderMatchPanel(); syncCloud(); });
         modelEl.textContent = "已加载（model.json，隐藏层 " + neural.hidden + "）";
         updateStatus();
         render();
@@ -1616,12 +1620,218 @@
       match.records = Array.isArray(arr) ? arr : [];
     } catch (e) { match.records = []; }
     try {
+      const raw = localStorage.getItem(PENDING_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      cloud.pending = Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : [];
+    } catch (e) { cloud.pending = []; }
+    try {
       const v = localStorage.getItem(NEXT_RED_KEY);
       if (v === "0") match.nextNeuralRed = false;
     } catch (e) {}
   }
   function saveRecords() {
-    try { localStorage.setItem(MATCH_KEY, JSON.stringify(match.records.slice(0, 60))); } catch (e) {}
+    try { localStorage.setItem(MATCH_KEY, JSON.stringify(match.records.slice(0, 200))); } catch (e) {}
+  }
+  function savePending() {
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(cloud.pending)); } catch (e) {}
+  }
+
+  // ---------- 版本：由模型和公式的实际内容计算 SHA-256，取前 12 位 ----------
+  const versions = { model: null, formula: null, ready: null };
+
+  async function sha256Hex(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function modelSource(m) {
+    return JSON.stringify({ format: m.format, hidden: m.hidden, features: m.features, W1: m.W1, b1: m.b1, W2: m.W2, b2: m.b2 });
+  }
+  function computeVersions() {
+    versions.ready = (async () => {
+      try {
+        if (!versions.formula && E.formulaSource) versions.formula = "fn-" + (await sha256Hex(E.formulaSource())).slice(0, 12);
+        if (!versions.model && loadedModel) versions.model = "nn-" + (await sha256Hex(modelSource(loadedModel))).slice(0, 12);
+      } catch (e) { /* 无法计算时保持为空 */ }
+      return versions;
+    })();
+    return versions.ready;
+  }
+  function versionText(rec) {
+    const mv = rec.modelVersion || "未记录";
+    const fv = rec.formulaVersion || "未记录";
+    return "模型版本 " + mv + " · 公式版本 " + fv + (rec.versionsBackfilled ? "（补记）" : "");
+  }
+
+  // ---------- Cloudflare 保存 ----------
+  const CLOUD_API = "https://xiangqi-records.wordsvideo2025.workers.dev";
+  const PENDING_KEY = "xiangqi-match-pending";
+  const cloud = { status: "loading", pending: [], syncing: false, lastError: "" };
+
+  function cloudStatusText() {
+    if (cloud.status === "loading") return "Cloudflare：正在读取记录…";
+    if (cloud.status === "saving") return "Cloudflare：正在保存…";
+    if (cloud.status === "ok") return cloud.pending.length ? ("Cloudflare：已连接，" + cloud.pending.length + " 局待上传") : "Cloudflare：已连接，记录保存在云端";
+    return "Cloudflare：暂时无法连接，记录先保存在本浏览器" + (cloud.pending.length ? "（" + cloud.pending.length + " 局待上传）" : "");
+  }
+  function renderCloudStatus() {
+    const el = document.getElementById("cloud-status");
+    if (!el) return;
+    el.textContent = cloudStatusText();
+    el.dataset.state = cloud.status;
+  }
+
+  async function cloudFetch(path, opts) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+    try {
+      const res = await fetch(CLOUD_API + path, Object.assign({ cache: "no-store" }, opts || {}, ctrl ? { signal: ctrl.signal } : {}));
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function sortRecords() {
+    match.records.sort((a, b) => (b.time - a.time) || String(b.id).localeCompare(String(a.id)));
+  }
+
+  // 旧记录没有版本：补上当前版本并标记为补记
+  function fillVersions(rec) {
+    let changed = false;
+    if (!rec.modelVersion && versions.model) { rec.modelVersion = versions.model; changed = true; }
+    if (!rec.formulaVersion && versions.formula) { rec.formulaVersion = versions.formula; changed = true; }
+    if (changed) rec.versionsBackfilled = true;
+    return changed;
+  }
+
+  function uploadBody(rec) {
+    const body = {
+      id: rec.id, time: rec.time, endedAt: rec.endedAt || rec.time, trigger: rec.trigger === "auto" ? "auto" : "manual",
+      neuralRed: !!rec.neuralRed, depth: rec.depth || MATCH_DEPTH, moves: rec.moves, texts: rec.texts || rec.moves,
+      result: rec.result, reason: rec.reason || "", moveCount: rec.moves.length,
+      modelVersion: rec.modelVersion, formulaVersion: rec.formulaVersion,
+    };
+    if (rec.versionsBackfilled) body.versionsBackfilled = true;
+    return body;
+  }
+
+  async function uploadRecord(rec) {
+    if (!rec.modelVersion || !rec.formulaVersion) {
+      if (!cloud.pending.includes(rec.id)) { cloud.pending.push(rec.id); savePending(); }
+      return false;
+    }
+    try {
+      await cloudFetch("/records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(uploadBody(rec)) });
+      cloud.pending = cloud.pending.filter((id) => id !== rec.id);
+      savePending();
+      rec.cloud = true;
+      cloud.status = "ok";
+      return true;
+    } catch (e) {
+      cloud.lastError = String(e && e.message || e);
+      cloud.status = "offline";
+      if (!cloud.pending.includes(rec.id)) { cloud.pending.push(rec.id); savePending(); }
+      return false;
+    }
+  }
+
+  // 从 Cloudflare 读取记录，与本浏览器的记录合并；本浏览器里还没上传的记录补传上去
+  async function syncCloud() {
+    if (cloud.syncing) return;
+    cloud.syncing = true;
+    if (versions.ready) await versions.ready;
+    try {
+      const data = await cloudFetch("/records");
+      const remote = data && Array.isArray(data.records) ? data.records : [];
+      const remoteIds = new Set(remote.map((r) => r.id));
+      const byId = new Map();
+      for (const r of match.records) byId.set(r.id, r);
+      for (const r of remote) {
+        const local = byId.get(r.id);
+        byId.set(r.id, Object.assign({}, local || {}, r, { cloud: true }));
+      }
+      match.records = Array.from(byId.values());
+      for (const r of match.records) {
+        if (remoteIds.has(r.id)) { cloud.pending = cloud.pending.filter((id) => id !== r.id); continue; }
+        // 只有本浏览器产生、尚未上传的记录才补传；升级前保存在本浏览器的旧记录也一并上传
+        if (!cloud.pending.includes(r.id)) cloud.pending.push(r.id);
+      }
+      let filled = false;
+      for (const r of match.records) {
+        if (cloud.pending.includes(r.id) && (!r.modelVersion || !r.formulaVersion)) { if (fillVersions(r)) filled = true; }
+      }
+      savePending();
+      cloud.status = "ok";
+      const todo = match.records.filter((r) => cloud.pending.includes(r.id));
+      for (const r of todo) {
+        const ok = await uploadRecord(r);
+        if (!ok) break;
+      }
+      sortRecords();
+      saveRecords();
+      if (!match.view && !match.running && match.records.length && state.mode === "mvsf") {
+        match.view = match.records[0];
+        match.ply = match.view.moves.length;
+        render();
+        updateStatus();
+      } else if (match.view) {
+        const again = match.records.find((r) => r.id === match.view.id);
+        if (again) match.view = again;
+      }
+      renderMatchPanel();
+    } catch (e) {
+      cloud.lastError = String(e && e.message || e);
+      cloud.status = "offline";
+    } finally {
+      cloud.syncing = false;
+      renderCloudStatus();
+    }
+  }
+
+  // ---------- 导出单局 ----------
+  function exportRecord(id) {
+    const rec = match.records.find((r) => r.id === id);
+    if (!rec) return;
+    const data = {
+      format: "xiangqi-model-vs-function-record",
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      id: rec.id,
+      startedAt: new Date(rec.time).toISOString(),
+      endedAt: rec.endedAt ? new Date(rec.endedAt).toISOString() : null,
+      time: rec.time,
+      trigger: rec.trigger,
+      sides: {
+        red: rec.neuralRed ? "neural" : "function",
+        black: rec.neuralRed ? "function" : "neural",
+      },
+      neuralRed: rec.neuralRed,
+      depth: rec.depth,
+      result: rec.result,
+      resultText: rec.result === "stopped" ? "未完成" : resultLabel(rec),
+      reason: rec.reason || "",
+      moveCount: rec.moveCount != null ? rec.moveCount : rec.moves.length,
+      moves: rec.moves,
+      moveTexts: rec.texts || rec.moves,
+      modelVersion: rec.modelVersion || null,
+      formulaVersion: rec.formulaVersion || null,
+      versionsBackfilled: !!rec.versionsBackfilled,
+      savedOnCloudflare: !!rec.cloud,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date(rec.time);
+    const p = (n) => String(n).padStart(2, "0");
+    a.href = url;
+    a.download = "xiangqi-match-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + "-" + rec.id + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setFeedback("已导出本局对战数据。", true);
   }
 
   function engineOfSide(side, neuralRed) {
@@ -1785,9 +1995,24 @@
       result,
       reason: match.reason,
       moveCount: match.moves.length,
+      modelVersion: versions.model || undefined,
+      formulaVersion: versions.formula || undefined,
     };
     match.records.unshift(rec);
     saveRecords();
+    cloud.pending.push(rec.id);
+    savePending();
+    (async () => {
+      if (versions.ready) await versions.ready;
+      if (!rec.modelVersion) rec.modelVersion = versions.model || undefined;
+      if (!rec.formulaVersion) rec.formulaVersion = versions.formula || undefined;
+      cloud.status = "saving";
+      renderCloudStatus();
+      await uploadRecord(rec);
+      saveRecords();
+      renderMatchPanel();
+      renderCloudStatus();
+    })();
     match.view = rec;
     match.followLive = false;
     match.ply = rec.moves.length;
@@ -1875,8 +2100,11 @@
         const res = rec.result === "stopped" ? "未完成" : resultLabel(rec);
         li.innerHTML = '<div class="mh-top"><b>#' + (match.records.length - i) + '</b> <span>' + fmtTime(rec.time) + '</span> <span class="mh-tag">' + (rec.trigger === "auto" ? "自动" : "手动") + '</span></div>' +
           '<div class="mh-sub">模型执' + (rec.neuralRed ? "红" : "黑") + ' · 函数执' + (rec.neuralRed ? "黑" : "红") + '</div>' +
-          '<div class="mh-res ' + rec.result + '">' + res + ' · ' + rec.moveCount + ' 手</div>';
+          '<div class="mh-res ' + rec.result + '">' + res + ' · ' + rec.moveCount + ' 手</div>' +
+          '<div class="mh-ver">' + versionText(rec) + (rec.cloud ? ' · 已存云端' : (cloud.pending.includes(rec.id) ? ' · 待上传' : '')) + '</div>' +
+          '<button type="button" class="mh-export">导出本局</button>';
         li.onclick = () => showRecord(rec.id);
+        li.querySelector(".mh-export").onclick = (ev) => { ev.stopPropagation(); exportRecord(rec.id); };
         hist.appendChild(li);
       });
     }
@@ -1915,6 +2143,10 @@
       if (!liveShown && rec && ply === rec.moves.length && rec.moves.length) txt += "（终局）";
       posEl.textContent = txt;
     }
+    const verEl = document.getElementById("mv-versions");
+    if (verEl) verEl.textContent = rec ? versionText(rec) : "";
+    const exBtn = document.getElementById("export-record");
+    if (exBtn) exBtn.disabled = !rec;
     if (slider) {
       slider.max = String(total);
       slider.value = String(ply);
@@ -2003,8 +2235,13 @@
       const b = document.getElementById("mode-" + m);
       if (b) b.onclick = () => applyMode(m, true);
     }
+    computeVersions();
     const sb = document.getElementById("match-start");
     if (sb) sb.onclick = () => startMatch("manual");
+    const ex = document.getElementById("export-record");
+    if (ex) ex.onclick = () => { const rec = match.view; if (rec) exportRecord(rec.id); };
+    const rf = document.getElementById("cloud-refresh");
+    if (rf) rf.onclick = () => { cloud.status = "loading"; renderCloudStatus(); syncCloud(); };
     const st = document.getElementById("match-stop");
     if (st) st.onclick = stopMatch;
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
@@ -2017,6 +2254,9 @@
     if (slider) slider.oninput = () => { stopReplayPlay(); setPly(Number(slider.value)); };
     resetAutoTimer();
     setInterval(updateCountdown, 1000);
+    syncCloud();
+    // 页面重新可见时再同步一次，便于看到其他浏览器保存的记录
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) syncCloud(); });
     let saved = "hvsn";
     try { saved = localStorage.getItem(MODE_KEY) || "hvsn"; } catch (e) {}
     applyMode(saved, false);
@@ -2025,6 +2265,10 @@
       state: match,
       start: startMatch,
       deadline: () => match.autoDeadline,
+      versions,
+      cloud,
+      syncCloud,
+      exportRecord,
     };
   }
 

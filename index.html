@@ -75,7 +75,8 @@
       </div>
       <div class="row"><span class="label">自动开局</span><span id="auto-countdown">--:--</span></div>
       <div class="row"><span class="label">本局</span><span id="match-live">尚未开始</span></div>
-      <p class="match-note small">说明：自动开局的计时只在本页面打开时运行，关闭页面后不会继续计时。对战记录保存在当前浏览器中。</p>
+      <p class="match-note small">说明：自动开局的计时只在本页面打开时运行，关闭页面后不会继续计时。对战记录保存到 Cloudflare，换浏览器也能看到；连不上时先保存在本浏览器。</p>
+      <div class="cloud-row"><span id="cloud-status" class="cloud-status">Cloudflare：正在读取记录…</span><button type="button" id="cloud-refresh" class="cloud-refresh">刷新记录</button></div>
       <div class="label">对战记录</div>
       <div class="match-summary" id="match-summary"></div>
       <ol class="match-history" id="match-history"></ol>
@@ -109,6 +110,7 @@
         <button type="button" id="rp-play">▶ 播放</button>
       </div>
       <div class="replay-pos" id="replay-pos"></div>
+      <div class="mv-meta"><span id="mv-versions" class="mv-versions"></span><button type="button" id="export-record" disabled>导出本局</button></div>
       <input type="range" id="replay-slider" min="0" max="0" value="0" aria-label="回放进度">
       <div class="label">着法</div>
       <ol class="mv-moves" id="mv-moves"></ol>
