@@ -518,6 +518,7 @@
     "的贡献相加": " units' contributions summed ",
     "神经网络模型与手写评估函数": "Neural-network model and hand-written function",
     "模型未加载，红黑双方都用手写评估": "Model not loaded; both sides use the hand-written evaluation",
+    "与": " and ",
   };
 
   const enKeys = Object.keys(EN).sort((a, b) => b.length - a.length);
