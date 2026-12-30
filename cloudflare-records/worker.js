@@ -149,7 +149,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request) });
 
-    if (request.method === "GET" && (path === "/" || path === "/health")) {
+    if (request.method === "GET" && path === "/health") {
       return json(request, { ok: true, service: "xiangqi-match-records" });
     }
 
@@ -190,6 +190,10 @@ export default {
       return json(request, { ok: true, stored: true, record: rec }, 201);
     }
 
+    // 其余请求交给静态资源：网站页面、脚本、样式和模型文件
+    if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) {
+      return env.ASSETS.fetch(request);
+    }
     return json(request, { ok: false, error: "不支持的请求" }, 404);
   },
 };

@@ -1,4 +1,10 @@
-# 对战记录存储（Cloudflare Worker + KV）
+# 象棋网站与对战记录存储（Cloudflare Worker + 静态资源 + KV）
+
+网站本身也由这个 Worker 提供：https://xiangqi-records.wordsvideo2025.workers.dev/
+
+`public/` 是网站的静态文件副本，内容与仓库根目录一致。修改网站后，把根目录的 index.html、app.js、engine.js、i18n.js、style.css、model-data.js、model.json、xiangqi.js 复制到 `public/`，再部署。
+
+部署在 Worker 上的页面用同源地址访问记录接口；GitHub Pages 上的页面仍然跨域调用这个 Worker。
 
 线上地址：https://xiangqi-records.wordsvideo2025.workers.dev
 

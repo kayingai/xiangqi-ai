@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中国象棋小 AI（浏览器版）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="split" id="split">
+  <div class="pane pane-game" id="pane-game">
+  <header>
+    <div class="head-row">
+      <h1>中国象棋小 AI</h1>
+      <div class="lang-switch" id="lang-switch" role="group" aria-label="语言">
+        <button type="button" data-lang="zh-CN" class="active">简体中文</button>
+        <button type="button" data-lang="zh-TW">繁體中文</button>
+        <button type="button" data-lang="en">English</button>
+      </div>
+    </div>
+    <p class="sub">小神经网络评估 + alpha-beta 搜索，全部在浏览器本地运行</p>
+    <div class="mode-switch" id="mode-switch" role="tablist" aria-label="对战模式">
+      <button type="button" id="mode-hvsn" class="active" role="tab" aria-selected="true">人机对战（真人VS模型）</button>
+      <button type="button" id="mode-hvsf" role="tab" aria-selected="false">真人VS函数</button>
+      <button type="button" id="mode-mvsf" role="tab" aria-selected="false">模型VS函数</button>
+    </div>
+  </header>
+  <div class="game-row">
+  <aside class="panel panel-left">
+    <div class="card">
+      <div class="row">
+        <span class="label">模型</span>
+        <span id="model-status">加载中…</span>
+      </div>
+      <div class="row">
+        <span class="label">状态</span>
+        <span id="status">准备中</span>
+      </div>
+      <div class="row">
+        <span class="label">提示</span>
+        <span id="feedback" class="feedback"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">你执哪一方</div>
+      <div class="btns">
+        <button id="side-red" class="active" type="button">执红（先行）</button>
+        <button id="side-black" type="button">执黑（后行）</button>
+      </div>
+      <div class="label">AI 难度（搜索深度）</div>
+      <div class="btns">
+        <button id="depth-2" type="button">简单（深度 2）</button>
+        <button id="depth-3" class="active" type="button">普通（深度 3）</button>
+        <button id="depth-4" type="button">较难（深度 4）</button>
+      </div>
+      <div class="row">
+        <span class="label">对手</span>
+        <span id="opponent-label">神经网络模型</span>
+      </div>
+      <div class="btns">
+        <button id="new-game" type="button" class="primary">新对局</button>
+        <button id="undo" type="button">悔棋</button>
+        <button id="hint" type="button">提示一步</button>
+        <button id="flip" type="button">翻转棋盘</button>
+      </div>
+    </div>
+
+    <div class="card match-card" id="match-card" hidden>
+      <div class="label">模型VS函数</div>
+      <p class="match-note" id="match-note">神经网络模型与手写评估函数自动对弈，双方轮流执红。可以手动发起；页面打开期间，30 分钟内没有手动发起，就自动开始一局。</p>
+      <div class="btns">
+        <button id="match-start" type="button" class="primary">开始对战</button>
+        <button id="match-stop" type="button" disabled>停止本局</button>
+      </div>
+      <div class="row"><span class="label">自动开局</span><span id="auto-countdown">--:--</span></div>
+      <div class="row"><span class="label">本局</span><span id="match-live">尚未开始</span></div>
+      <p class="match-note small">说明：自动开局的计时只在本页面打开时运行，关闭页面后不会继续计时。对战记录保存到 Cloudflare，换浏览器也能看到；连不上时先保存在本浏览器。</p>
+      <div class="cloud-row"><span id="cloud-status" class="cloud-status">Cloudflare：读取中…</span><button type="button" id="cloud-refresh" class="cloud-refresh">刷新记录</button></div>
+      <div class="label">对战记录</div>
+      <div class="match-summary" id="match-summary"></div>
+      <ol class="match-history" id="match-history"></ol>
+    </div>
+
+  </aside>
+  <section class="board-wrap">
+    <div class="board-scaler" id="board-scaler"><div id="board" class="board" aria-label="象棋棋盘"></div></div>
+  </section>
+  </div>
+  <footer>
+    <p>说明：模型是模仿手写评估训练的小网络，棋力有限。未实现长将、长捉判负；同一局面第三次出现按和棋处理。</p>
+  </footer>
+  </div>
+  <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右区域宽度，双击恢复默认" tabindex="0" title="拖动调整宽度，双击恢复默认"><span class="splitter-grip"></span></div>
+  <aside class="pane pane-think panel-right" id="infer-panel">
+    <div class="card match-view" id="match-view" hidden>
+      <div class="proc-head">
+        <div>
+          <h2 class="infer-title">模型VS函数：对战过程</h2>
+          <p class="teach-sub">神经网络模型与手写评估函数的对局过程和单步回放。</p>
+        </div>
+      </div>
+      <div class="mv-sides" id="mv-sides"></div>
+      <div class="mv-status" id="mv-status"></div>
+      <div class="replay-bar" id="replay-bar">
+        <button type="button" id="rp-start" title="回到开局">⏮ 开局</button>
+        <button type="button" id="rp-prev">◀ 上一步</button>
+        <button type="button" id="rp-next">下一步 ▶</button>
+        <button type="button" id="rp-end" title="跳到终局">终局 ⏭</button>
+        <button type="button" id="rp-play">▶ 播放</button>
+      </div>
+      <div class="replay-pos" id="replay-pos"></div>
+      <div class="mv-meta"><span id="mv-versions" class="mv-versions"></span><button type="button" id="export-record" disabled>导出本局</button></div>
+      <input type="range" id="replay-slider" min="0" max="0" value="0" aria-label="回放进度">
+      <div class="label">着法</div>
+      <ol class="mv-moves" id="mv-moves"></ol>
+      <p class="match-note small">点击左侧对战记录中的任意一局，即可在这里单步回放。</p>
+    </div>
+    <div class="view-switch" role="tablist" aria-label="右侧展示方式">
+      <button type="button" id="view-process" class="active" role="tab" aria-selected="true">过程展示</button>
+      <button type="button" id="view-trad" role="tab" aria-selected="false">传统界面</button>
+    </div>
+    <div class="card process-card" id="process-view">
+      <div class="proc-head">
+        <div>
+          <h2 class="infer-title">AI 的思考与行动</h2>
+          <p class="teach-sub">像助手汇报工作进度一样，按顺序展示 AI 从观察局面到选出一步棋的过程。</p>
+        </div>
+        <button type="button" id="proc-replay" class="proc-replay">↻ 重播</button>
+      </div>
+      <div id="proc-status" class="proc-status"></div>
+      <p id="proc-mode" class="infer-mode"></p>
+      <ol id="proc-feed" class="proc-feed"></ol>
+      <div id="proc-result" class="proc-result"></div>
+    </div>
+    <div class="card trad-card" id="trad-view" hidden>
+      <h2 class="infer-title">AI 是怎样选出一步棋的</h2>
+      <p class="teach-sub">从观察者的角度看：局面怎样进入神经网络，网络怎样给局面打分，搜索又怎样比较走法、选出行动。</p>
+      <p id="infer-mode" class="infer-mode"></p>
+      <div class="teach-controls" id="teach-controls">
+        <div class="teach-btns">
+          <button type="button" id="teach-prev">上一步</button>
+          <button type="button" id="teach-next">下一步</button>
+          <button type="button" id="teach-play">逐步播放</button>
+          <button type="button" id="teach-view">只看这一步</button>
+        </div>
+        <div class="teach-dots" id="teach-dots"></div>
+        <div class="teach-pos" id="teach-pos">全部 6 步</div>
+      </div>
+      <div id="infer-body"><p class="help">等待模型加载…</p></div>
+    </div>
+  </aside>
+</main>
+<pre id="autotest-result" hidden></pre>
+
+<script src="model-data.js"></script>
+<script src="xiangqi.js"></script>
+<script src="engine.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

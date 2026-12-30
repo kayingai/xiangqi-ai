@@ -1663,7 +1663,9 @@
   }
 
   // ---------- Cloudflare 保存 ----------
-  const CLOUD_API = "https://xiangqi-records.wordsvideo2025.workers.dev";
+  // 网站部署在记录接口所在的 Worker 上时，直接用同源地址；GitHub Pages 等其他位置仍调用 Worker 的完整地址。
+  const CLOUD_WORKER = "https://xiangqi-records.wordsvideo2025.workers.dev";
+  const CLOUD_API = location.origin === CLOUD_WORKER ? "" : CLOUD_WORKER;
   const PENDING_KEY = "xiangqi-match-pending";
   const cloud = { status: "loading", pending: [], syncing: false, lastError: "" };
 
