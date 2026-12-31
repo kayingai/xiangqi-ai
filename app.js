@@ -1666,7 +1666,31 @@
   // ---------- Cloudflare 保存 ----------
   // 网站部署在记录接口所在的 Worker 上时，直接用同源地址；GitHub Pages 等其他位置仍调用 Worker 的完整地址。
   const CLOUD_WORKER = "https://xiangqi-records.wordsvideo2025.workers.dev";
-  const CLOUD_API = location.origin === CLOUD_WORKER ? "" : CLOUD_WORKER;
+  // workers.dev 和绑定到这个 Worker 的自定义域名都用同源 /records。
+  // GitHub Pages、本地静态服务和 file:// 仍然跨域调用 workers.dev。
+  let CLOUD_API = location.origin === CLOUD_WORKER ? "" : CLOUD_WORKER;
+  let cloudApiReady = null;
+  function resolveCloudApi() {
+    if (!cloudApiReady) {
+      cloudApiReady = (async () => {
+        if (location.origin === CLOUD_WORKER) { CLOUD_API = ""; return; }
+        if (location.protocol !== "http:" && location.protocol !== "https:") { CLOUD_API = CLOUD_WORKER; return; }
+        if (location.hostname === "kayingai.github.io") { CLOUD_API = CLOUD_WORKER; return; }
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+        try {
+          const res = await fetch("/records", Object.assign({ cache: "no-store" }, ctrl ? { signal: ctrl.signal } : {}));
+          const data = await res.json().catch(() => null);
+          if (res.ok && data && Array.isArray(data.records)) { CLOUD_API = ""; return; }
+        } catch (e) {
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        CLOUD_API = CLOUD_WORKER;
+      })();
+    }
+    return cloudApiReady;
+  }
   const PENDING_KEY = "xiangqi-match-pending";
   const cloud = { status: "loading", pending: [], syncing: false, lastError: "" };
 
@@ -1684,6 +1708,7 @@
   }
 
   async function cloudFetch(path, opts) {
+    await resolveCloudApi();
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
     try {
