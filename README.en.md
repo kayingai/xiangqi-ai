@@ -6,10 +6,10 @@ This is a small Xiangqi program that runs in the browser. The rules, the trained
 
 Live sites:
 
-- Cloudflare Worker (current main site): https://xiangqi-records.wordsvideo2025.workers.dev/
-- GitHub Pages (still available): https://kayingai.github.io/xiangqi-ai/
+- Cloudflare Worker: https://xiangqi-records.wordsvideo2025.workers.dev/
+- Custom domain: https://xiangqi.playground.zcode.store/
 
-Both addresses serve the same page and read and write the same match records.
+Both addresses serve the same page and read and write the same match records. GitHub Pages has been shut down.
 
 ## How to play
 
@@ -44,7 +44,7 @@ The records API is on the same Worker as the site:
 - `GET /records/:id` reads one game.
 - `POST /records` saves one game. Each record can be at most 64 KB, and the cloud keeps at most 1000 records.
 
-On the Worker address, the page reads and writes records on the same origin. The GitHub Pages site calls this Worker from another origin.
+On the Worker address and the custom domain, the page reads and writes records on the same origin.
 
 There is no login. Everyone who opens the page sees the same records. Anyone who knows the API address can submit a correctly shaped record, but cannot change or delete existing records.
 

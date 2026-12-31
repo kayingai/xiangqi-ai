@@ -6,10 +6,10 @@
 
 在线地址：
 
-- Cloudflare Worker（当前主站）：https://xiangqi-records.wordsvideo2025.workers.dev/
-- GitHub Pages（仍然可用）：https://kayingai.github.io/xiangqi-ai/
+- Cloudflare Worker：https://xiangqi-records.wordsvideo2025.workers.dev/
+- 自定义域名：https://xiangqi.playground.zcode.store/
 
-两个地址打开的是同一套页面，读写的也是同一份对战记录。
+两个地址打开的是同一套页面，读写的也是同一份对战记录。GitHub Pages 已关停。
 
 ## 怎么下
 
@@ -44,7 +44,7 @@
 - `GET /records/:id` 读取单局。
 - `POST /records` 保存一局。单条最大 64 KB，云端最多保留 1000 局。
 
-在 Worker 地址上打开的页面，直接用同一个地址读写记录。GitHub Pages 上的页面会跨域调用这个 Worker。
+在 Worker 地址和自定义域名上打开的页面，直接用同一个地址读写记录。
 
 目前没有登录。打开页面的人看到的是同一份记录。知道接口地址的人可以提交格式正确的记录，但不能改掉或删除已有记录。
 

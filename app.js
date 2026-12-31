@@ -1970,6 +1970,21 @@
     match.timer = setTimeout(() => matchStep(seq), 300);
   }
 
+  // 开局变化只用于模型VS函数：前 OPENING_PLIES 手，只在“搜索分数与最佳走法相差不超过 OPENING_MARGIN”的走法里随机选择。
+  const OPENING_PLIES = 6;
+  const OPENING_MARGIN = 45;
+  function chooseOpeningMove(searcher, pos, hist) {
+    const legal = pos.legalMoves();
+    if (!legal.length) return null;
+    const scored = legal.map((m) => ({ m, score: searcher.exactRootScore(pos, m, MATCH_DEPTH, hist) }));
+    const best = Math.max(...scored.map((x) => x.score));
+    const pool = scored.filter((x) => best - x.score <= OPENING_MARGIN);
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    match.openingChoices = match.openingChoices || [];
+    match.openingChoices.push({ ply: match.moves.length + 1, candidates: pool.length, chosen: X.moveToStr(pick.m), best: X.moveToStr(scored.find((x) => x.score === best).m) });
+    return pick.m;
+  }
+
   function matchStep(seq) {
     if (seq !== match.seq || !match.running) return;
     const end = matchEndCheck();
@@ -1979,7 +1994,13 @@
     const fn = kind === "neural" && neural ? (p) => neural.score(p) : E.heuristicEval;
     const hist = match.moves.map((m) => m.keyBefore);
     const searcher = new E.Searcher(fn, MATCH_DEPTH);
-    const [mv] = searcher.choose(match.pos, MATCH_DEPTH, hist);
+    let mv;
+    if (match.moves.length < OPENING_PLIES) {
+      // 开局阶段：在搜索分数接近最佳的合理走法中随机选一个，避免每局重复同一盘棋
+      mv = chooseOpeningMove(searcher, match.pos, hist);
+    } else {
+      [mv] = searcher.choose(match.pos, MATCH_DEPTH, hist);
+    }
     if (!mv) { finishMatch(side === RED ? BLACK : RED, "无子可走"); return; }
     const keyBefore = match.pos.key();
     const text = describe(match.pos, mv);
